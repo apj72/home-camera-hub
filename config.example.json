@@ -1,0 +1,11 @@
+{
+  "outputDirectory": "./recordings",
+  "durationSeconds": 30,
+  "cooldownSeconds": 30,
+  "retentionDays": 14,
+  "startupTimeoutSeconds": 45,
+  "minimumFreeGB": 2,
+  "ffmpegPath": "ffmpeg",
+  "ffprobePath": "ffprobe",
+  "cameras": []
+}

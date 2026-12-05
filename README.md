@@ -1,0 +1,165 @@
+# Home Camera Hub
+
+A local camera dashboard and recorder for **Ring, Google Nest and Tapo**, built for Apple Silicon Macs. Browse cameras, open live video, play and download recordings, inspect alerts, and manage local storage from one interface.
+
+The dashboard runs on your Mac. Recorded footage stays on your chosen local disk. Ring and Nest authentication, notifications and streaming still use their providers' internet services; Tapo connects over your local network.
+
+## Features
+
+- Camera overview with connection status, battery readings where available, and IP/MAC details for DHCP reservations.
+- Live viewing and manual clip recording for configured cameras.
+- Ring motion and doorbell notifications can trigger local recordings.
+- Nest Device Access integration with OAuth, RTSP/WebRTC selection and Pub/Sub motion/person events.
+- Tapo RTSP streaming/recording and ONVIF event and pan/tilt controls for compatible devices.
+- Local video playback, downloads, camera/event/date filters and configurable retention.
+- Optional authenticated HTTPS access from other devices on your private network.
+- A macOS login service that keeps the server awake while allowing its display to sleep.
+
+Provider support depends on the camera model, account permissions, firmware and available streams. Ring uses an unofficial client; Nest uses Google's Device Access API. Verify live video and actual event recordings on your hardware before relying on coverage.
+
+## Requirements
+
+- An Apple Silicon Mac, logged in and connected to your network. Current Homebrew supports macOS 15 or newer.
+- [Homebrew](https://brew.sh/), Node.js **24** (or 22.19+) and FFmpeg/FFprobe.
+- Ring credentials and two-factor verification for Ring cameras.
+- A dedicated Tapo **Camera Account** for RTSP/ONVIF cameras.
+- Google Cloud/Device Access configuration for Nest cameras.
+
+The main recorder currently requires at least one enabled Ring camera to start. `npm run dashboard` provides a library-only preview without opening a Ring connection. A provider-independent startup flow is not implemented yet.
+
+## Install
+
+Install Homebrew first, following its shell setup instructions, then run:
+
+```sh
+brew install node@24 ffmpeg
+export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:$PATH"
+mkdir -p ~/git-repos
+cd ~/git-repos
+git clone https://github.com/apj72/home-camera-hub.git
+cd home-camera-hub
+npm ci --ignore-scripts
+npm run setup
+npm run login
+npm run cameras -- --save
+```
+
+Enter your Ring password and verification code in your own Terminal. The password is not saved. Camera discovery enables newly found doorbells and leaves other camera types disabled; review your local `config.json`.
+
+Before starting, check that the default ports are available on this Mac. If you maintain a local port registry, check and reserve them there first.
+
+```sh
+npm run service -- install
+```
+
+Open **http://localhost:8770** on the server Mac. Installation and startup do not open your default browser. Alternatively, `Install.command` and `Login.command` provide Terminal-based setup, and `Start.command` runs the recorder in the foreground.
+
+## Connect cameras
+
+Open **Connections** in the dashboard. Camera names and locations can be edited in each card's settings. Unassigned Nest/Tapo/Ring cards are generic setup placeholders, not detected devices.
+
+### Ring
+
+Sign in and discover cameras using the commands above. Additional Ring cameras can be assigned after configuration in Ring and a recorder restart. Enable the cameras you want to record.
+
+### Tapo
+
+In the Tapo app, create a dedicated account under **Device Settings → Advanced Settings → Camera Account**. In the hub, enter the camera's private IPv4 address, Camera Account username/password and ONVIF port (usually `2020`), then choose **Test & connect Tapo**.
+
+The Camera Account is separate from your TP-Link account. Live View is converted on the Mac to H.264 video and AAC audio for browser playback. Recordings retain the camera's source video codec, so H.265 clip playback depends on browser support. Motion and pan/tilt availability depend on ONVIF support and device configuration.
+
+### Google Nest
+
+Use the same consumer Google account that owns your cameras.
+
+1. Register in the [Device Access Console](https://console.nest.google.com/device-access). Google charges a one-time US$5 registration fee.
+2. Create a Google Cloud project and enable **Smart Device Management API** and **Cloud Pub/Sub API**.
+3. Configure an External OAuth consent app. Add your account under **Google Auth Platform → Audience → Test users** while the app is in Testing. Add these scopes:
+
+   ```text
+   https://www.googleapis.com/auth/sdm.service
+   https://www.googleapis.com/auth/pubsub
+   ```
+
+4. Create a **Web application** OAuth client. Add this exact authorized redirect URI:
+
+   ```text
+   http://localhost:8770/api/nest/callback
+   ```
+
+5. Add that OAuth Client ID to your **Device Access project**, and enter the same ID and its Client secret in the hub. The Device Access Project ID is a UUID, different from the Cloud project ID.
+6. Save settings and click **Authorize with Google** from a browser on the server Mac. Google handles account selection; the hub omits `login_hint` to avoid duplicate-parameter errors. Complete consent, discover devices and assign them to camera cards.
+7. For automatic recording, create a Pub/Sub **topic in your own Cloud project** and a **pull subscription**. Give `group:sdm-publisher@googlegroups.com` the `roles/pubsub.publisher` role on the topic. Set the topic in Device Access and enter the pull subscription in the hub:
+
+   ```text
+   projects/YOUR-CLOUD-PROJECT/subscriptions/YOUR-SUBSCRIPTION
+   ```
+
+Google-hosted topics under `projects/sdm-prod/…` no longer deliver events after 30 November 2026. See [Google's event setup instructions](https://developers.google.com/nest/device-access/subscribe-to-events). Pub/Sub requires Google Cloud configuration/billing and can incur usage charges beyond free allowances. The hub stores videos locally rather than sending them to Pub/Sub.
+
+External OAuth apps in Testing can have seven-day refresh-token expiry. Configure the OAuth publishing status for ongoing personal use; [Google's authorization guide](https://developers.google.com/nest/device-access/authorize) explains personal-use verification and consent warnings.
+
+The Nest app retires on 25 January 2027. Migrated legacy cameras use WebRTC; unmigrated legacy cameras use RTSP. The hub selects the protocol reported by the API. Motion/person events remain the recording triggers; migrated devices no longer support event image generation or sound events. See [Google's release notes](https://developers.google.com/nest/device-access/release-notes).
+
+## Network access
+
+| Purpose | Default address |
+| --- | --- |
+| Local management and Google callback | `http://localhost:8770` |
+| Optional private-network dashboard | `https://SERVER-IP:8769` |
+
+On the server Mac, choose **Network access → Enable local network access**. Use the displayed server address and access code from your other devices. A local self-signed certificate can produce a browser certificate warning; the Network access page displays the certificate fingerprint and provides the public certificate.
+
+LAN requests require an access-code session. The access code and its management controls are available only through a loopback connection on the server. The server checks peers, Host, Origin and CSRF tokens. This app is designed for a trusted private network: do not expose it through router port forwarding or public hosting.
+
+## Recording behavior
+
+Default settings in `config.example.json` are 30-second clips, a 30-second automatic-recording cooldown and 14-day retention. Manual recording bypasses the automatic cooldown. Recordings start after an alert reaches the server and a live stream connects; there is no pre-event buffer, and short events can be missed. Live streams consume camera battery.
+
+Clips are written beneath `recordings/` with JSON metadata containing timestamps, camera identity, trigger, duration and codecs. Retention deletes completed application-owned clip/metadata pairs; associated thumbnails are removed when clips expire. Event history is stored locally and bounded. It is not an import of the providers' full cloud histories.
+
+## Private files
+
+Deployment files are deliberately excluded from Git and transfer packages:
+
+- `config.json`, `hub.config.json`, environment files and local deployment notes.
+- Recordings, cached thumbnails/streams, event history, logs and browser test artifacts.
+- Provider tokens, OAuth secrets, camera passwords, LAN access codes and TLS keys/certificates.
+- Generated archives, dependencies and macOS service files.
+
+Private provider state defaults to `~/Library/Application Support/Ring Local Recorder/` with owner-only permissions. The historical directory name and recording marker remain for compatibility. `RING_RECORDER_STATE_DIR` can choose another private directory. This public repository contains no deployment credentials, real camera IDs, network inventory or personal footage. See [SECURITY.md](SECURITY.md).
+
+## Updating an existing installation
+
+For an older pre-GitHub installation, run `npm run service -- uninstall` **using the old checkout first**, then move/copy your ignored `config.json` and `hub.config.json` to the new checkout. Keep its private Library state in place on the same Mac. Existing camera assignments are loaded from your local configuration, so generic placeholders do not replace them.
+
+```sh
+git pull --ff-only
+npm ci --ignore-scripts
+npm run service -- install
+```
+
+New installations use the generic LaunchAgent label `local.home-camera-hub`. Stop an older service before upgrading to avoid two recorders competing for streams. On another Mac, sign in separately, reconnect Tapo and authorize Google locally. Private state and footage are not included in Git clones or transfer ZIPs.
+
+## Development and verification
+
+```sh
+npm test
+npm run demo
+npm run dashboard
+npm run package
+```
+
+`npm test` covers recording concurrency, retention, private files, provider adapters, OAuth, network authentication and media access. FFmpeg is required for integration tests. The demo generates synthetic clips only. The preview server and full recorder share the management port, so use one at a time. Port `0` is used for isolated server tests.
+
+Browser checks use Google Chrome with a disposable isolated profile. No personal browser profiles are needed. Provider credentials are not required for the synthetic UI suite.
+
+## Service commands
+
+```sh
+npm run service -- status
+npm run service -- print
+npm run service -- uninstall
+```
+
+The service starts when you log into macOS, keeps the server awake and allows display sleep. It does not run before login after a reboot. Removing the service preserves private settings and recordings.

@@ -1,0 +1,40 @@
+{
+  "name": "home-camera-hub",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "A local camera dashboard and event recorder for Ring, Google Nest and Tapo on macOS",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "start": "bash scripts/run.sh start",
+    "setup": "bash scripts/run.sh setup",
+    "login": "bash scripts/run.sh login",
+    "cameras": "bash scripts/run.sh cameras",
+    "record": "bash scripts/run.sh record",
+    "doctor": "bash scripts/run.sh doctor",
+    "demo": "bash scripts/run.sh demo",
+    "dashboard": "bash scripts/run.sh dashboard",
+    "test:ui": "bash scripts/run.sh --test-ui",
+    "service": "bash scripts/run.sh service",
+    "package": "node scripts/package.js",
+    "test": "bash scripts/run.sh --test",
+    "check:public": "node scripts/check-public.mjs"
+  },
+  "dependencies": {
+    "hls.js": "1.7.4",
+    "onvif": "1.1.1",
+    "ring-client-api": "14.3.0",
+    "rxjs": "7.8.2",
+    "werift": "0.26.0"
+  },
+  "overrides": {
+    "werift": "0.26.0",
+    "tar": "8.0.2",
+    "@eneris/push-receiver": "4.4.0"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}
