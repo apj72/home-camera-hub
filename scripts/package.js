@@ -11,7 +11,7 @@ try {
   await mkdir(folder);
   // An explicit source allow-list prevents credentials, footage and logs from
   // being copied, even if someone later adds more local state to the project.
-  for (const entry of ['package.json', 'package-lock.json', 'README.md', 'SECURITY.md', 'config.example.json', '.gitignore', 'src', 'public', 'scripts', 'test', 'Install.command', 'Login.command', 'Start.command']) {
+  for (const entry of ['package.json', 'package-lock.json', 'README.md', 'SECURITY.md', 'config.example.json', '.gitignore', 'src', 'public', 'scripts', 'test', 'Install.command', 'Login.command', 'Start.command', 'Update.command']) {
     await cp(path.join(project, entry), path.join(folder, entry), { recursive: true });
   }
   await mkdir(path.join(project, 'dist'), { recursive: true });

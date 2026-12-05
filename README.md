@@ -150,6 +150,33 @@ Private provider state defaults to `~/Library/Application Support/Ring Local Rec
 
 ## Updating an existing installation
 
+### Update from a transfer ZIP
+
+Download/extract the current transfer ZIP **separately** from your installed folder and double-click **Update.command** in the extracted `home-camera-hub` folder. It updates the existing installation at `~/git-repos/ring-local-recorder` automatically, using the current macOS account's home directory. Node 24/22.19+ and the existing FFmpeg installation must already be available. The updater needs internet access to prepare the locked production dependencies.
+
+The updater:
+
+1. Validates the package/destination and prepares dependencies while the current recorder keeps running.
+2. Backs up the previous application and dependencies to `~/Library/Application Support/Home Camera Hub/Backups/` with private permissions.
+3. Uses the installed version to stop/remove its existing login service, including older service labels, and waits for the recorder to exit.
+4. Takes private snapshots of settings, events, sign-in files and TLS material. Footage stays in its original location and is not duplicated into the backup.
+5. Replaces only an explicit list of application files and `node_modules`. It preserves `config.json`, `hub.config.json`, `.cache/`, recordings, logs, the private Library state and the Git repository. No setup, camera discovery or account-login commands are run.
+6. Restarts the new service, retaining the prior service's environment settings, and checks the local dashboard/version. If update/startup fails, it restores the old application and prior service. Current provider tokens are kept, including any that legitimately rotated during startup.
+
+Existing Ring, Google and Tapo connections, camera assignments, LAN access code and certificate are retained on the same Mac. Existing OAuth permissions can still expire or be revoked independently of an update. Normal recording retention continues when the service restarts.
+
+For another installation path, run from the extracted update folder:
+
+```sh
+./Update.command --target "$HOME/git-repos/home-camera-hub"
+```
+
+For a read-only preflight use `./Update.command --check` (add `--target` if needed). Do not replace the installed folder with the extracted folder; let the updater merge the release into it. The updater does not open your default browser.
+
+Each completed backup includes **Restore.command** for manual application rollback. Recovery restores application files/dependencies and the prior service, while keeping current settings, credentials, event history and footage. The private settings snapshots are available separately for deliberate recovery; they are not automatically restored over refreshed tokens. Keep these backups private because they contain connection information.
+
+### Update from Git or migrate manually
+
 For an older pre-GitHub installation, run `npm run service -- uninstall` **using the old checkout first**, then move/copy your ignored `config.json` and `hub.config.json` to the new checkout. Keep its private Library state in place on the same Mac. Existing camera assignments are loaded from your local configuration, so generic placeholders do not replace them. Preserve your recording directory and `.cache/hub-events.json` as well. If `outputDirectory` is relative, copy/move that recording directory into the new checkout or point the local setting to its existing absolute location; otherwise the new checkout will start with an empty video library.
 
 ```sh

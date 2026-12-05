@@ -15,3 +15,5 @@ Recordings and cached thumbnails contain personal video. Treat backup/export pat
 ## Reporting a vulnerability
 
 Do not include real tokens, secrets, private addresses, footage or full provider responses in public issues. Use GitHub private vulnerability reporting if enabled for this repository. If it is unavailable, open an issue requesting a private contact channel without disclosing the exploit or sensitive data.
+
+The transfer-ZIP updater uses private local backups outside the checkout. Those backups include provider authentication and TLS snapshots; protect them as carefully as the live private state. It copies only allow-listed application files into the installation and never replaces its root configuration, footage, event cache or current provider tokens.
