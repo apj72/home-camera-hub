@@ -114,6 +114,20 @@ On the server Mac, choose **Network access → Enable local network access**. Us
 
 LAN requests require an access-code session. The access code and its management controls are available only through a loopback connection on the server. The server checks peers, Host, Origin and CSRF tokens. This app is designed for a trusted private network: do not expose it through router port forwarding or public hosting.
 
+### iPhone Home Screen app
+
+Camera Hub can open as a standalone Home Screen web app, with the same connected cameras, live views, history, event details and recordings. The server Mac must be awake and the iPhone connected to the home network. It needs no App Store or Apple developer account. Background push notifications and access over mobile data are not included.
+
+1. Update the server using `Update.command`. On that Mac, open **http://localhost:8770 → Network access**, enable network access, and choose **Prepare iPhone access**. This optional step creates a private local certificate authority and replaces the server’s HTTPS certificate. Other browsers may require renewed certificate trust. It preserves camera sign-ins, the access code and recordings.
+2. On the iPhone, open the displayed **https://SERVER-IP:8769** address in **Safari**. Check the certificate details against the server Mac before proceeding through the initial warning, then enter the access code.
+3. Open **Network access** and choose **Download iPhone trust profile**. Alternatively, download it on the server Mac and AirDrop it to the iPhone before the first Safari visit. Install **Home Camera Hub** under **Settings → General → VPN & Device Management**. The profile contains only the public root certificate; compare its SHA-256 fingerprint with the one on the server Mac.
+4. In **Settings → General → About → Certificate Trust Settings**, enable full trust for **Home Camera Hub Local CA**. Reopen the HTTPS address in Safari and confirm that there is no certificate warning.
+5. Use **Share → Add to Home Screen**, enable **Open as Web App** if offered, then tap **Add**. Launch **Camera Hub** and enter the access code if asked. Sessions expire after 12 hours or a hub restart.
+
+Apple documents [Home Screen web apps](https://support.apple.com/en-lamr/guide/iphone/iphea86e5236/ios) and [manually enabling certificate trust](https://support.apple.com/en-ie/102390). Trust setup is required because a Safari certificate exception may not carry over to a standalone web app or WebRTC.
+
+The root private key remains owner-readable in the hub’s private `network` directory. The downloaded profile contains no private keys, access codes or camera credentials. Trust profiles require a signed-in session; creation is restricted to the server’s loopback management connection. Existing installations retain their original certificate until the optional setup is selected. On startup, server certificates approaching expiry or missing a current address are regenerated using the same root, so the iPhone trust does not need to be reinstalled. Reserve the server Mac’s IP address in your router to keep its app URL stable. No service worker or offline footage cache is installed.
+
 ## Recording behavior
 
 Default settings in `config.example.json` are 30-second clips, a 30-second automatic-recording cooldown and 14-day retention. Manual recording bypasses the automatic cooldown. Recordings start after an alert reaches the server and a live stream connects; there is no pre-event buffer, and short events can be missed. Live streams consume camera battery.

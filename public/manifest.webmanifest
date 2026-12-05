@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Home Camera Hub",
+  "short_name": "Camera Hub",
+  "description": "Your home cameras, live views, event timeline and recordings.",
+  "start_url": "/#overview",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101413",
+  "theme_color": "#101413",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

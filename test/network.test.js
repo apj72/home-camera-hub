@@ -21,11 +21,11 @@ async function fixture() {
   return { config, options, store: await new HubStore(config, options).load() };
 }
 
-function request(base, route, { method = 'GET', headers = {}, data } = {}) {
+function request(base, route, { method = 'GET', headers = {}, data, ca } = {}) {
   return new Promise((resolve, reject) => {
     const url = new URL(route, base);
     // Only the test-generated local certificate bypasses CA validation here.
-    const req = https.request(url, { method, headers, rejectUnauthorized: false }, res => {
+    const req = https.request(url, { method, headers, ca, rejectUnauthorized: Boolean(ca) }, res => {
       let body = '';
       res.on('data', chunk => { body += chunk; });
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
@@ -78,6 +78,11 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   assert.match(root.body, /Welcome home/);
   assert.doesNotMatch(root.body, /camera-grid/);
   assert.equal((await request(base, '/api/state')).status, 401);
+  for (const asset of ['/manifest.webmanifest', '/icons/apple-touch-icon.png', '/icons/icon-192.png', '/icons/icon-512.png']) assert.equal((await request(base, asset)).status, 200);
+  const manifest = JSON.parse((await request(base, '/manifest.webmanifest')).body);
+  assert.equal(manifest.display, 'standalone'); assert.equal(manifest.scope, '/');
+  assert.match(root.body, /apple-mobile-web-app-capable/);
+  assert.equal((await request(base, '/api/network/trust-profile')).status, 401);
   assert.equal((await request(base, '/api/login', { method: 'POST', headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' }, data: { code: localSettings.accessCode } })).status, 403);
   const login = await request(base, '/api/login', { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' }, data: { code: localSettings.accessCode } });
   assert.equal(login.status, 200);
@@ -102,6 +107,26 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   assert.equal((await request(base, '/api/network/rotate', { method: 'POST', headers: { ...headers, Origin: base, 'X-Hub-CSRF': csrf }, data: {} })).status, 403);
   assert.equal((await request(base, '/api/nest/authorize', { method: 'POST', headers: { ...headers, Origin: base, 'X-Hub-CSRF': csrf }, data: {} })).status, 400);
   assert.equal((await request(base, '/api/state', { headers: { ...headers, Host: 'evil.example' } })).status, 403);
+  assert.equal((await request(base, '/api/network/prepare-trust', { method: 'POST', headers: { ...headers, Origin: base, 'X-Hub-CSRF': csrf }, data: {} })).status, 403);
+  assert.equal((await fetch(`${local}/api/network/prepare-trust`, { method: 'POST', headers: localHeaders })).status, 403);
+  const prepared = await fetch(`${local}/api/network/prepare-trust`, { method: 'POST', headers: { ...localHeaders, 'Content-Type': 'application/json', 'X-Hub-CSRF': localCsrf }, body: '{}' });
+  assert.equal(prepared.status, 200);
+  const trustedSettings = await prepared.json();
+  assert.equal(trustedSettings.trustReady, true);
+  assert.equal(trustedSettings.accessCode, localSettings.accessCode);
+  assert.notEqual(trustedSettings.certificateFingerprint, localSettings.certificateFingerprint);
+  const ca = await readFile(app.network.trust.certificatePath);
+  assert.equal((await request(base, '/api/state', { headers, ca })).status, 200, 'iPhone trust must enable TLS verification without a bypass');
+  const profile = await request(base, '/api/network/trust-profile', { headers, ca });
+  assert.equal(profile.status, 200); assert.match(profile.headers['content-type'], /application\/x-apple-aspen-config/);
+  assert.match(profile.body, /com.apple.security.root/);
+  assert.deepEqual(Buffer.from(/<data>([^<]+)<\/data>/.exec(profile.body)[1], 'base64'), new X509Certificate(ca).raw);
+  assert.ok(!profile.body.includes('PRIVATE KEY'));
+  assert.equal((await request(base, '/api/network/trust-profile', { ca })).status, 401);
+  const reloaded = new NetworkAccess(app.hub.store);
+  const persisted = await reloaded.certificate();
+  assert.equal(new X509Certificate(persisted.cert).fingerprint256, trustedSettings.certificateFingerprint);
+  assert.equal(reloaded.trust.root.fingerprint256, trustedSettings.rootFingerprint);
   const rotation = await fetch(`${local}/api/network/rotate`, { method: 'POST', headers: { ...localHeaders, 'Content-Type': 'application/json', 'X-Hub-CSRF': localCsrf }, body: '{}' });
   assert.equal(rotation.status, 200);
   assert.equal((await request(base, '/api/state', { headers })).status, 401);
@@ -113,4 +138,27 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   const secondCsrf = JSON.parse((await request(base, '/api/bootstrap', { headers: secondHeaders })).body).csrf;
   assert.equal((await request(base, '/api/logout', { method: 'POST', headers: { ...secondHeaders, Origin: base, 'X-Hub-CSRF': secondCsrf }, data: {} })).status, 200);
   assert.equal((await request(base, '/api/state', { headers: secondHeaders })).status, 401);
+});
+
+test('iPhone certificate renewals retain the trusted root and reject a mismatched authority key', async () => {
+  const { store } = await fixture();
+  const addresses = ['192.168.50.10'];
+  const network = new NetworkAccess(store, { addresses: () => addresses, names: () => ['hub.local'] });
+  const original = await network.certificate();
+  assert.equal(network.trust.root, null, 'Existing certificates must remain opt-in');
+  assert.deepEqual((await network.certificate()).cert, original.cert);
+  await network.trust.create();
+  const root = await readFile(network.trust.certificatePath);
+  const first = await network.certificate();
+  addresses.push('192.168.50.11');
+  const renewed = await network.certificate();
+  assert.notDeepEqual(renewed.cert, first.cert);
+  assert.ok(new X509Certificate(renewed.cert).checkIP('192.168.50.11'));
+  assert.ok(new X509Certificate(renewed.cert).verify(new X509Certificate(root).publicKey));
+  assert.deepEqual(await readFile(network.trust.certificatePath), root);
+  assert.equal((await stat(network.trust.keyPath)).mode & 0o777, 0o600);
+  await writeFile(network.trust.keyPath, renewed.key);
+  const reloaded = new NetworkAccess(store);
+  await assert.rejects(reloaded.certificate(), /trust certificate needs attention/);
+  assert.deepEqual(await readFile(network.trust.certificatePath), root, 'Corrupt state must never silently replace the trusted root');
 });

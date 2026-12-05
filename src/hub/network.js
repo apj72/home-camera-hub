@@ -1,10 +1,11 @@
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
-import { randomBytes, scrypt, timingSafeEqual, X509Certificate } from 'node:crypto';
+import { randomBytes, scrypt, timingSafeEqual, X509Certificate, createPrivateKey } from 'node:crypto';
 import { promisify } from 'node:util';
 import { readFile, writeFile, mkdir, chmod, unlink } from 'node:fs/promises';
 import { run } from '../process.js';
+import { HubTrust } from './trust.js';
 
 const derive = promisify(scrypt);
 export const HTTPS_PORT = 8769;
@@ -41,6 +42,8 @@ export class NetworkAccess {
     this.revision = 0;
     this.certificatePath = path.join(path.dirname(store.secretPath), 'network', 'certificate.pem');
     this.keyPath = path.join(path.dirname(store.secretPath), 'network', 'private-key.pem');
+    this.trust = new HubTrust(path.dirname(this.keyPath));
+    this.preparingTrust = null;
   }
   async ensureCode() {
     if (!this.store.secrets.network?.accessCode || !this.store.secrets.network?.hash || !this.store.secrets.network?.salt) await this.rotate();
@@ -80,13 +83,14 @@ export class NetworkAccess {
     return valid;
   }
   async certificate() {
+    await this.trust.load();
     const addresses = [...new Set(['127.0.0.1', ...this.addresses()])];
     const names = [...new Set(['localhost', ...this.names()])];
     try {
       const certificate = await readFile(this.certificatePath);
       const key = await readFile(this.keyPath);
       const parsed = new X509Certificate(certificate);
-      if (Date.parse(parsed.validTo) > Date.now() + 7 * 86400000 && addresses.every(address => parsed.checkIP(address)) && names.every(name => parsed.checkHost(name))) {
+      if (parsed.checkPrivateKey(createPrivateKey(key)) && (!this.trust.root || this.trust.signs(parsed)) && Date.parse(parsed.validTo) > Date.now() + 7 * 86400000 && addresses.every(address => parsed.checkIP(address)) && names.every(name => parsed.checkHost(name))) {
         this.fingerprint = parsed.fingerprint256;
         return { cert: certificate, key };
       }
@@ -97,14 +101,25 @@ export class NetworkAccess {
     const altNames = [...names.map((name, i) => `DNS.${i + 1} = ${name}`), ...addresses.map((address, i) => `IP.${i + 1} = ${address}`)].join('\n');
     await writeFile(configuration, `[req]\nprompt = no\ndistinguished_name = subject\nx509_extensions = extensions\n[subject]\nCN = Home Camera Hub\n[extensions]\nsubjectAltName = @names\nbasicConstraints = critical,CA:FALSE\nkeyUsage = critical,digitalSignature,keyEncipherment\nextendedKeyUsage = serverAuth\n[names]\n${altNames}\n`, { mode: 0o600 });
     try {
-      await run('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:3072', '-sha256', '-nodes', '-keyout', this.keyPath,
-        '-out', this.certificatePath, '-days', '825', '-config', configuration], { timeoutMs: 30000 });
+      if (this.trust.root) await this.trust.issue(await readFile(configuration, 'utf8'), this.certificatePath, this.keyPath);
+      else await run('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:3072', '-sha256', '-nodes', '-keyout', this.keyPath,
+        '-out', this.certificatePath, '-days', '397', '-config', configuration], { timeoutMs: 30000 });
       await chmod(this.keyPath, 0o600);
       await chmod(this.certificatePath, 0o600);
     } finally { await unlink(configuration).catch(() => {}); }
     const certificate = await readFile(this.certificatePath);
     this.fingerprint = new X509Certificate(certificate).fingerprint256;
     return { cert: certificate, key: await readFile(this.keyPath) };
+  }
+  async prepareTrust() {
+    if (!this.server) throw new Error('Enable local network access first.');
+    if (!this.preparingTrust) this.preparingTrust = (async () => {
+      await this.trust.create();
+      const credentials = await this.certificate();
+      this.server.setSecureContext(credentials);
+      return this.localStatus();
+    })().finally(() => { this.preparingTrust = null; });
+    return this.preparingTrust;
   }
   async start(handler, port = HTTPS_PORT) {
     if (this.server) return;
@@ -122,7 +137,7 @@ export class NetworkAccess {
     return { enabled: Boolean(this.server), httpsPort: this.port,
       urls: this.server ? this.addresses().map(address => `https://${address}:${this.port}`) : [],
       hostnameUrl: this.server && this.names()[1] ? `https://${this.names()[1]}:${this.port}` : null,
-      certificateFingerprint: this.fingerprint };
+      certificateFingerprint: this.fingerprint, trustReady: Boolean(this.trust.root), rootFingerprint: this.trust.root?.fingerprint256 || null };
   }
   localStatus() { return { ...this.publicStatus(), accessCode: this.store.secrets.network?.accessCode || '' }; }
   async close() {

@@ -2,8 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101413">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Camera Hub">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <title>Home Camera Hub</title>
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/hls.min.js"></script>
@@ -101,6 +107,21 @@
         <div class="page-heading"><div><div class="eyebrow">AROUND YOUR HOME</div><h1>Network access</h1><p>View your camera hub from another computer, tablet or phone on your home network.</p></div></div>
         <div class="setup-section"><div class="setup-heading"><div><h2>Home network address</h2><p>The server Mac must stay powered on and connected.</p></div><span id="network-status" class="tag">Checking…</span></div><div id="network-urls" class="network-urls"></div><p id="network-disabled" hidden>Local network access is switched off. Enable it here to create an encrypted connection and a private access code.</p><button id="enable-network" class="button primary" hidden>Enable local network access</button></div>
         <div class="setup-section" id="network-code-section" hidden><h2>Your access code</h2><p>Use this code to sign in from other devices. It is separate from your Ring and Google passwords.</p><div class="access-code-row"><input id="network-code" type="password" readonly autocomplete="off" aria-label="Home camera hub access code"><button id="reveal-network-code" class="button secondary">Show code</button><button id="copy-network-code" class="button secondary">Copy code</button></div><button id="rotate-network-code" class="button compact secondary">Create new code &amp; sign out other devices</button></div>
+        <div class="setup-section phone-setup" id="phone-setup">
+          <div class="setup-heading"><div><div class="eyebrow">ON YOUR IPHONE</div><h2>Your cameras, one app</h2><p>Live views, the event timeline and recordings from your iPhone Home Screen.</p></div><img src="/icons/apple-touch-icon.png" width="64" height="64" alt="Camera Hub app icon"></div>
+          <p id="phone-install-status" class="small muted"></p>
+          <div id="phone-prepare" hidden><p>First, prepare a certificate your iPhone can trust. This replaces the hub’s HTTPS certificate; other browsers may ask you to trust it again. Your camera connections and access code stay the same.</p><button id="prepare-phone-trust" class="button primary">Prepare iPhone access</button></div>
+          <p id="phone-prepare-remote" hidden>On the server Mac, open <strong>http://localhost:8770 → Network access</strong>, enable network access, then choose <strong>Prepare iPhone access</strong>.</p>
+          <ol class="phone-steps">
+            <li>Connect your iPhone to your home Wi-Fi. Open the HTTPS address above in <strong>Safari</strong>, check the certificate against the server Mac, continue and enter your hub access code.</li>
+            <li>On this page on your iPhone, download the trust profile below. In <strong>Settings → General → VPN &amp; Device Management</strong>, install <strong>Home Camera Hub</strong>. The profile contains only your hub’s public certificate.</li>
+            <li>Go to <strong>Settings → General → About → Certificate Trust Settings</strong> and enable full trust for <strong>Home Camera Hub Local CA</strong>. Compare its SHA-256 fingerprint with the one shown on the server Mac. Reopen the hub in Safari; it should load without a certificate warning.</li>
+            <li>In Safari, tap <strong>Share → Add to Home Screen</strong>. Enable <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>. Open <strong>Camera Hub</strong> from your Home Screen and sign in if asked.</li>
+          </ol>
+          <div id="phone-trust-ready" hidden><a id="download-trust-profile" class="button secondary" href="/api/network/trust-profile">Download iPhone trust profile</a><p class="small muted">You can also download this profile on the server Mac and AirDrop it to your iPhone. Install it and enable full trust before opening the hub in Safari to avoid the initial certificate warning.</p><p class="small muted">Root certificate SHA-256 fingerprint</p><code id="root-fingerprint" class="storage-path"></code></div>
+          <p class="small muted">Your server Mac must be awake and your phone must be on the home network. Alerts appear inside the app; background push notifications are not enabled.</p>
+          <p class="small muted"><a href="https://support.apple.com/en-ie/102390" target="_blank" rel="noreferrer">Apple’s certificate trust guide</a> · <a href="https://support.apple.com/en-lamr/guide/iphone/iphea86e5236/ios" target="_blank" rel="noreferrer">Apple’s Home Screen app guide</a></p>
+        </div>
         <div class="setup-section"><h2>First connection on a new device</h2><p>Open one of the HTTPS addresses above. Your browser may show a certificate warning because the certificate was created by this Mac. Check the certificate name is <strong>Home Camera Hub</strong>, then continue or trust this certificate for the address you opened.</p><p>After that, enter your access code. Video and sign-in traffic use an encrypted HTTPS connection.</p><details class="setup-guide"><summary>Certificate details</summary><p>SHA-256 fingerprint</p><code id="certificate-fingerprint" class="storage-path"></code><a id="download-certificate" class="button compact secondary" href="/api/network/certificate" hidden>Download public certificate</a></details><p id="network-management-note" class="small muted"></p></div>
       </section>
       <footer class="page-footer"><span>Home Camera Hub</span><span id="last-updated">Connecting to your Mac…</span></footer>

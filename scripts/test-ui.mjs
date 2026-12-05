@@ -156,11 +156,24 @@ try {
   await page.locator('#close-settings').click();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   if (enableLan) {
+    await page.locator('[data-nav="network"]').click();
+    await expect(page.locator('#phone-prepare')).toBeVisible();
+    await page.locator('#prepare-phone-trust').click();
+    await expect(page.locator('#phone-trust-ready')).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('#root-fingerprint')).toContainText(':');
+    await expect(page.locator('#phone-prepare')).toBeHidden();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    await page.locator('#phone-setup').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(output, 'iphone-setup.png') });
     const response = await context.request.get(`${base}/api/network`); const network = await response.json();
     const lanPage = await context.newPage(); lanPage.on('pageerror', error => errors.push(error.message));
     const lanBase = network.urls[0];
     assert.equal((await context.request.get(`${lanBase}/api/history`)).status(), 401);
     await lanPage.goto(lanBase, { waitUntil: 'networkidle' });
+    await expect(lanPage.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/icons/apple-touch-icon.png');
+    const manifestResponse = await context.request.get(`${lanBase}/manifest.webmanifest`);
+    assert.equal((await manifestResponse.json()).display, 'standalone');
+    assert.equal((await context.request.get(`${lanBase}/api/network/trust-profile`)).status(), 401);
     await lanPage.locator('input[name="code"]').fill(network.accessCode);
     await lanPage.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(lanPage.locator('.camera-card')).toHaveCount(7);
@@ -175,7 +188,7 @@ try {
     await expect(lanPage.locator('#network-login')).toBeVisible();
     assert.equal((await context.request.get(`${lanBase}/api/history`)).status(), 401);
     await lanPage.close();
-    console.log('PASS: authenticated HTTPS history and video playback, private-code protection and logout.');
+    console.log('PASS: iPhone trust setup, standalone app manifest, authenticated HTTPS history/video, private-code protection and logout.');
   }
   assert.deepEqual(errors, []);
   console.log('PASS: synthetic desktop/mobile horizontal time rail, complete marker coverage, grouped-event picking, zoom/pan/drag, keyboard selection, detail inspection, filters, deep links, download, playback and escaping.');

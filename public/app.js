@@ -15,6 +15,7 @@ function notify(message, error = false) { $('#toast').textContent = message; $('
 async function api(url, { method = 'GET', data } = {}) {
   const response = await fetch(url, { method, credentials: 'same-origin', headers: { ...(method !== 'GET' ? { 'X-Hub-CSRF': csrf, 'Content-Type': 'application/json' } : {}) }, ...(data !== undefined ? { body: JSON.stringify(data) } : {}) });
   const result = await response.json();
+  if (response.status === 401) { location.replace('/'); throw new Error('Your session has expired. Sign in again.'); }
   if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
   return result;
 }
@@ -127,6 +128,11 @@ async function renderNetwork() {
     $('#network-code').value = state.network.canManage ? network.accessCode || '' : '';
     $('#certificate-fingerprint').textContent = network.certificateFingerprint || 'Available after network access is enabled.';
     $('#download-certificate').hidden = !network.enabled || !state.network.canManage;
+    $('#phone-prepare').hidden = !network.enabled || network.trustReady || !state.network.canManage;
+    $('#phone-prepare-remote').hidden = network.enabled && (network.trustReady || state.network.canManage);
+    $('#phone-trust-ready').hidden = !network.enabled || !network.trustReady;
+    $('#root-fingerprint').textContent = network.rootFingerprint || '';
+    $('#phone-install-status').textContent = matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'You’re using the Home Screen app.' : 'Add Camera Hub to your Home Screen after the one-time setup below.';
     $('#network-management-note').textContent = state.network.canManage ? 'The access code is shown only on this Mac. Creating a new code signs out other devices. Your router settings are unchanged.' : 'View or reset the access code on the server Mac at http://localhost:8770.';
   } catch (error) { notify(error.message, true); }
 }
@@ -301,6 +307,12 @@ $('#enable-network').addEventListener('click', async event => {
   catch (error) { notify(error.message, true); }
   finally { $('#enable-network').disabled = false; }
 });
+$('#prepare-phone-trust').addEventListener('click', async event => {
+  const button = event.currentTarget; button.disabled = true; button.textContent = 'Preparing…';
+  try { await api('/api/network/prepare-trust', { method: 'POST', data: {} }); await refresh(); await renderNetwork(); notify('iPhone access prepared. Continue setup in Safari on your iPhone.'); }
+  catch (error) { notify(error.message, true); }
+  finally { button.disabled = false; button.textContent = 'Prepare iPhone access'; }
+});
 $('#reveal-network-code').addEventListener('click', event => {
   const visible = $('#network-code').type === 'text';
   $('#network-code').type = visible ? 'password' : 'text';
@@ -320,6 +332,7 @@ $('#sign-out').addEventListener('click', async () => {
 });
 window.addEventListener('hashchange', route);
 window.addEventListener('pagehide', () => { peer?.close(); hls?.destroy(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state) void refresh(); });
 route();
 (async () => {
   try {

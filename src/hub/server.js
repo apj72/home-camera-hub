@@ -6,7 +6,7 @@ import { HubController } from './controller.js';
 import { sendFile } from './media.js';
 import { NetworkAccess, HTTPS_PORT, isLoopback, isPrivateAddress } from './network.js';
 
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t' };
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
 async function body(req) {
@@ -64,7 +64,8 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
         session = issueSession(res, true, true);
         json(res, { signedIn: true }); return;
       }
-      const assets = { '/': 'public/index.html', '/app.js': 'public/app.js', '/history.js': 'public/history.js', '/styles.css': 'public/styles.css', '/hls.min.js': 'node_modules/hls.js/dist/hls.min.js', '/login.js': 'public/login.js' };
+      const assets = { '/': 'public/index.html', '/app.js': 'public/app.js', '/history.js': 'public/history.js', '/styles.css': 'public/styles.css', '/hls.min.js': 'node_modules/hls.js/dist/hls.min.js', '/login.js': 'public/login.js',
+        '/manifest.webmanifest': 'public/manifest.webmanifest', '/icons/apple-touch-icon.png': 'public/icons/apple-touch-icon.png', '/icons/icon-192.png': 'public/icons/icon-192.png', '/icons/icon-512.png': 'public/icons/icon-512.png' };
       if (assets[url.pathname] && ['GET', 'HEAD'].includes(req.method)) {
         if (url.pathname === '/') {
           if (!local && !session) { await sendFile(req, res, path.join(projectDirectory, 'public/login.html'), types['.html']); return; }
@@ -84,6 +85,10 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
       if (url.pathname === '/api/history' && req.method === 'GET') { json(res, await hub.history(Object.fromEntries(url.searchParams))); return; }
       if (/^\/api\/history\/[a-zA-Z0-9-]{1,100}$/.test(url.pathname) && req.method === 'GET') { json(res, await hub.historyItem(url.pathname.split('/').at(-1))); return; }
       if (url.pathname.startsWith('/api/network')) {
+        if (url.pathname === '/api/network/trust-profile' && req.method === 'GET' && network.trust.root) {
+          res.writeHead(200, { 'Content-Type': 'application/x-apple-aspen-config', 'Content-Disposition': 'attachment; filename="Home-Camera-Hub.mobileconfig"' });
+          res.end(network.trust.profile()); return;
+        }
         if (!local) { json(res, { error: 'Manage network access on the server Mac using localhost.' }, 403); return; }
         if (url.pathname === '/api/network' && req.method === 'GET') { json(res, network.localStatus()); return; }
         if (url.pathname === '/api/network/certificate' && req.method === 'GET' && network.server) { await sendFile(req, res, network.certificatePath, 'application/x-pem-file', { download: true }); return; }
@@ -93,6 +98,7 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
           await hub.store.persist();
           json(res, network.localStatus()); return;
         }
+        if (url.pathname === '/api/network/prepare-trust' && req.method === 'POST') { json(res, await network.prepareTrust()); return; }
         if (url.pathname === '/api/network/rotate' && req.method === 'POST') { await network.rotate(); json(res, network.localStatus()); return; }
       }
       let match;

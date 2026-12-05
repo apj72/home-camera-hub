@@ -43,6 +43,10 @@ index[0-9]*.ts
 *.jpg
 *.jpeg
 *.png
+!public/icons/apple-touch-icon.png
+!public/icons/icon-192.png
+!public/icons/icon-512.png
+*.mobileconfig
 *.webp
 *.zip
 *.partial.*
