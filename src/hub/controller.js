@@ -155,7 +155,7 @@ export class HubController {
     });
     const fs = await statfs(this.config.outputDirectory);
     const today = new Date().toLocaleDateString('en-GB');
-    return { name: 'Home Camera Hub', version: '0.4.1', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime),
+    return { name: 'Home Camera Hub', version: '0.5.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime),
       cameras, recordings: recordings.slice(0, 500).map(item => this.library.publicItem(item)), events: this.store.events.slice(0, 100),
       storage: { bytes: recordings.reduce((sum, item) => sum + item.bytes, 0), freeBytes: fs.bavail * fs.bsize, retentionDays: this.config.retentionDays, path: this.config.outputDirectory },
       summary: { cameras: cameras.length, configured: cameras.filter(camera => camera.configured).length,

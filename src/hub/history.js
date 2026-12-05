@@ -96,5 +96,7 @@ export function queryHistory(items, query = {}, now = Date.now()) {
   }
   const entries = remaining.slice(0, limit), last = entries.at(-1);
   const nextCursor = remaining.length > limit ? Buffer.from(JSON.stringify({ at: last.at, id: last.id })).toString('base64url') : null;
-  return { entries, total: focused.length, overallTotal: matches.length, summary, histogram, nextCursor, generatedAt: new Date(now).toISOString() };
+  const timeline = focused.map(item => ({ id: item.id, at: item.at, cameraId: item.cameraId, cameraName: item.cameraName,
+    provider: item.provider, type: item.type, kind: item.kind, hasVideo: Boolean(item.recording) }));
+  return { entries, timeline, total: focused.length, overallTotal: matches.length, summary, histogram, nextCursor, generatedAt: new Date(now).toISOString() };
 }

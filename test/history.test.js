@@ -71,3 +71,13 @@ test('invalid filters and cursors are rejected and malformed records are skipped
   for (const query of invalids) assert.throws(() => queryHistory([], query), error => error.status === 400);
   assert.deepEqual(buildHistory({ cameras, recordings: [clip(undefined, { at: 'invalid' })], events: [alert(undefined, { at: 'invalid' })] }), []);
 });
+
+test('the horizontal rail receives every matching event independently of detail pagination', () => {
+  const items = buildHistory({ cameras, recordings: Array.from({ length: 75 }, (_, i) => clip(String(i).padStart(24, '0'))), events: [] });
+  const result = queryHistory(items, { limit: 2 });
+  assert.equal(result.entries.length, 2); assert.equal(result.timeline.length, 75);
+  assert.equal(new Set(result.timeline.map(item => item.id)).size, 75);
+  assert.equal(result.timeline[0].hasVideo, true);
+  assert.equal(result.timeline[0].recording, undefined);
+  assert.ok(!JSON.stringify(result.timeline).includes('/private/footage'));
+});

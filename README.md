@@ -11,8 +11,8 @@ The dashboard runs on your Mac. Recorded footage stays on your chosen local disk
 - Ring motion and doorbell notifications can trigger local recordings.
 - Nest Device Access integration with OAuth, RTSP/WebRTC selection and Pub/Sub motion/person events.
 - Tapo RTSP streaming/recording and ONVIF event and pan/tilt controls for compatible devices.
-- A visual history dashboard combining alerts, recording issues and saved video with an interactive activity chart.
-- Camera/event/date/search filters, video/alert/issue views, linked-alert details, stable pagination and shareable event links.
+- A visual history dashboard combining alerts, recording issues and saved video with a horizontal icon timeline.
+- Camera/event/date/search filters, video/alert/issue views, linked-alert details, zoomable camera lanes and shareable event links.
 - Local video playback, downloads and configurable retention.
 - Optional authenticated HTTPS access from other devices on your private network.
 - A macOS login service that keeps the server awake while allowing its display to sleep.
@@ -124,14 +124,15 @@ Clips are written beneath `recordings/` with JSON metadata containing timestamps
 
 Open **History** in the sidebar, or visit **http://localhost:8770/#timeline** on the server Mac. From another machine use the authenticated HTTPS server address followed by `/#timeline`.
 
-The dashboard combines all retained local recordings with the bounded event log. Summary cards show available clips, received notifications, issues and total recorded time. A stacked activity chart separates recorded video, alerts without video and recording issues; selecting a populated time block narrows the timeline.
+History opens with a **horizontal time rail across the top of the page**. Each camera has its own lane, with motion, person, doorbell, video and issue icons positioned by timestamp. Click an icon to inspect the selected moment below the rail, including its camera, location, exact time, alert details and available recording.
 
-- Filter by today, the last 7/30 days, a chosen date or all retained history; timestamps use the browser's local timezone.
-- Filter by camera, motion, person, doorbell, manual recording or error; search camera names, locations and notes.
-- Switch between all activity, items with video, alerts and issues.
-- Play/download video directly from an event card and expand its linked alert details.
-- Copy a direct event link to reopen the card on another authenticated device.
-- Load additional pages without losing older entries as new activity arrives. Use Refresh history to fetch the latest page again.
+- Start with a six-hour view around recent activity, or switch to the full range, one hour or 15 minutes.
+- Use Earlier/Later or drag the rail to move through time when zoomed in. Clock ticks show readable time intervals.
+- Dense events group spatially rather than hiding or overlapping. Click a group to choose each individual event, or zoom in to separate its icons. Recording issues take priority in unselected groups.
+- The event inspector provides a large video preview, Play, Download and Copy event link controls. Previous/Next event and keyboard Left/Right navigation move between moments.
+- Filter by today, the last 7/30 days, a chosen date or all retained history; use More filters for event type, search and video/alert/issue views.
+- Summary totals are compact beneath the rail. There is no long vertical event list to scroll through.
+- The rail includes every matching event, including ones beyond the first detail-response page. Details load on selection; expired or unrecorded alerts remain visible without a fabricated video link.
 
 New Ring, Nest and Tapo event recordings store the triggering source reference in local metadata. The history joins an alert to a recording only when those source references and camera identities match. Older records without references remain separate; the app does not guess a match from timestamps. Notifications with no recording remain visible after a cooldown, pause, failure or clip expiration. Issue messages describe capture failures; provider payloads and filesystem paths are not included in history responses.
 
