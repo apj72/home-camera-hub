@@ -64,7 +64,7 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
         session = issueSession(res, true, true);
         json(res, { signedIn: true }); return;
       }
-      const assets = { '/': 'public/index.html', '/app.js': 'public/app.js', '/styles.css': 'public/styles.css', '/hls.min.js': 'node_modules/hls.js/dist/hls.min.js', '/login.js': 'public/login.js' };
+      const assets = { '/': 'public/index.html', '/app.js': 'public/app.js', '/history.js': 'public/history.js', '/styles.css': 'public/styles.css', '/hls.min.js': 'node_modules/hls.js/dist/hls.min.js', '/login.js': 'public/login.js' };
       if (assets[url.pathname] && ['GET', 'HEAD'].includes(req.method)) {
         if (url.pathname === '/') {
           if (!local && !session) { await sendFile(req, res, path.join(projectDirectory, 'public/login.html'), types['.html']); return; }
@@ -81,6 +81,8 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
         json(res, { signedOut: true }); return;
       }
       if (url.pathname === '/api/state' && req.method === 'GET') { json(res, { ...await hub.state(), network: { ...network.publicStatus(), canManage: local, remote: !local } }); return; }
+      if (url.pathname === '/api/history' && req.method === 'GET') { json(res, await hub.history(Object.fromEntries(url.searchParams))); return; }
+      if (/^\/api\/history\/[a-zA-Z0-9-]{1,100}$/.test(url.pathname) && req.method === 'GET') { json(res, await hub.historyItem(url.pathname.split('/').at(-1))); return; }
       if (url.pathname.startsWith('/api/network')) {
         if (!local) { json(res, { error: 'Manage network access on the server Mac using localhost.' }, 403); return; }
         if (url.pathname === '/api/network' && req.method === 'GET') { json(res, network.localStatus()); return; }

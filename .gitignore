@@ -16,7 +16,6 @@ private/
 VALIDATION.md
 .env
 .env.*
-!.env.example
 
 # Authentication, keys and local service definitions
 auth.json
@@ -24,6 +23,7 @@ hub-secrets.json
 credentials*.json
 client_secret*.json
 service-account*.json
+service_account*.json
 *.pem
 *.key
 *.p12

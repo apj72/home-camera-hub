@@ -147,10 +147,10 @@ async function main() {
         const hubCamera = dashboard?.hub.store.config.cameras.find(camera => camera.provider === 'ring' && camera.providerId === configured.id);
         if (hubCamera && !hubCamera.enabled) { log(`Ignored ${reason} from paused camera ${configured.name}.`); return; }
         log(`Received ${reason} from ${configured.name}.`);
-        void dashboard?.hub.observeRing(configured.id, reason).catch(() => {});
+        void dashboard?.hub.observeRing(configured.id, reason, null, eventId).catch(() => {});
         void recorder.trigger(configured, reason, eventId).then(result => {
           if (['busy', 'cooldown', 'duplicate'].includes(result.status)) log(`${configured.name}: ${reason} skipped (${result.status}).`);
-          void dashboard?.hub.observeRing(configured.id, reason, result).catch(() => {});
+          void dashboard?.hub.observeRing(configured.id, reason, result, eventId).catch(() => {});
         }).catch(error => log(`Event failed: ${error.message}`));
       }));
       let pruning = false;

@@ -11,7 +11,9 @@ The dashboard runs on your Mac. Recorded footage stays on your chosen local disk
 - Ring motion and doorbell notifications can trigger local recordings.
 - Nest Device Access integration with OAuth, RTSP/WebRTC selection and Pub/Sub motion/person events.
 - Tapo RTSP streaming/recording and ONVIF event and pan/tilt controls for compatible devices.
-- Local video playback, downloads, camera/event/date filters and configurable retention.
+- A visual history dashboard combining alerts, recording issues and saved video with an interactive activity chart.
+- Camera/event/date/search filters, video/alert/issue views, linked-alert details, stable pagination and shareable event links.
+- Local video playback, downloads and configurable retention.
 - Optional authenticated HTTPS access from other devices on your private network.
 - A macOS login service that keeps the server awake while allowing its display to sleep.
 
@@ -118,6 +120,23 @@ Default settings in `config.example.json` are 30-second clips, a 30-second autom
 
 Clips are written beneath `recordings/` with JSON metadata containing timestamps, camera identity, trigger, duration and codecs. Retention deletes completed application-owned clip/metadata pairs; associated thumbnails are removed when clips expire. Event history is stored locally and bounded. It is not an import of the providers' full cloud histories.
 
+## History dashboard
+
+Open **History** in the sidebar, or visit **http://localhost:8770/#timeline** on the server Mac. From another machine use the authenticated HTTPS server address followed by `/#timeline`.
+
+The dashboard combines all retained local recordings with the bounded event log. Summary cards show available clips, received notifications, issues and total recorded time. A stacked activity chart separates recorded video, alerts without video and recording issues; selecting a populated time block narrows the timeline.
+
+- Filter by today, the last 7/30 days, a chosen date or all retained history; timestamps use the browser's local timezone.
+- Filter by camera, motion, person, doorbell, manual recording or error; search camera names, locations and notes.
+- Switch between all activity, items with video, alerts and issues.
+- Play/download video directly from an event card and expand its linked alert details.
+- Copy a direct event link to reopen the card on another authenticated device.
+- Load additional pages without losing older entries as new activity arrives. Use Refresh history to fetch the latest page again.
+
+New Ring, Nest and Tapo event recordings store the triggering source reference in local metadata. The history joins an alert to a recording only when those source references and camera identities match. Older records without references remain separate; the app does not guess a match from timestamps. Notifications with no recording remain visible after a cooldown, pause, failure or clip expiration. Issue messages describe capture failures; provider payloads and filesystem paths are not included in history responses.
+
+This is the hub's own received/saved history. It does not import historical recordings from Ring, Google Home or Tapo cloud libraries. The event log retains up to 1,500 entries; clip retention is configured separately.
+
 ## Private files
 
 Deployment files are deliberately excluded from Git and transfer packages:
@@ -131,7 +150,7 @@ Private provider state defaults to `~/Library/Application Support/Ring Local Rec
 
 ## Updating an existing installation
 
-For an older pre-GitHub installation, run `npm run service -- uninstall` **using the old checkout first**, then move/copy your ignored `config.json` and `hub.config.json` to the new checkout. Keep its private Library state in place on the same Mac. Existing camera assignments are loaded from your local configuration, so generic placeholders do not replace them.
+For an older pre-GitHub installation, run `npm run service -- uninstall` **using the old checkout first**, then move/copy your ignored `config.json` and `hub.config.json` to the new checkout. Keep its private Library state in place on the same Mac. Existing camera assignments are loaded from your local configuration, so generic placeholders do not replace them. Preserve your recording directory and `.cache/hub-events.json` as well. If `outputDirectory` is relative, copy/move that recording directory into the new checkout or point the local setting to its existing absolute location; otherwise the new checkout will start with an empty video library.
 
 ```sh
 git pull --ff-only
@@ -145,6 +164,8 @@ New installations use the generic LaunchAgent label `local.home-camera-hub`. Sto
 
 ```sh
 npm test
+npm run test:ui
+npm run check:public
 npm run demo
 npm run dashboard
 npm run package
@@ -152,7 +173,9 @@ npm run package
 
 `npm test` covers recording concurrency, retention, private files, provider adapters, OAuth, network authentication and media access. FFmpeg is required for integration tests. The demo generates synthetic clips only. The preview server and full recorder share the management port, so use one at a time. Port `0` is used for isolated server tests.
 
-Browser checks use Google Chrome with a disposable isolated profile. No personal browser profiles are needed. Provider credentials are not required for the synthetic UI suite.
+Browser checks use Google Chrome with a disposable isolated profile and a temporary backend on OS-assigned test ports. All camera names, alerts and videos are synthetic; provider credentials are not required. Set `RING_QA_LAN=1 npm run test:ui` to also check authenticated HTTPS history and playback through a private network interface. Screenshots stay under ignored `test-results/`.
+
+`npm run check:public` checks tracked file paths and recognizable credentials before publication. Run it after staging changes, and also review the diff: automated pattern checks cannot identify every possible secret. Tests and the transfer package do not include private deployment notes or footage.
 
 ## Service commands
 

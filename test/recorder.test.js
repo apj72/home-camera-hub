@@ -37,6 +37,7 @@ test('duplicate events and concurrent alerts never start overlapping streams for
   assert.equal((await recorder.trigger(camera, 'motion', 'event-3')).status, 'cooldown');
   const metadata = JSON.parse(await readFile(result.file.slice(0, -4) + '.json', 'utf8'));
   assert.equal(metadata.trigger, 'motion');
+  assert.equal(metadata.sourceEventId, 'event-1');
   assert.equal(metadata.status, 'complete');
 });
 

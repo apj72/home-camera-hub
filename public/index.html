@@ -7,6 +7,7 @@
   <title>Home Camera Hub</title>
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/hls.min.js"></script>
+  <script defer src="/history.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
@@ -15,7 +16,7 @@
     <div class="home-label"><span class="home-symbol" aria-hidden="true">⌂</span> My home</div>
     <nav aria-label="Main navigation">
       <a href="#overview" data-nav="overview"><span aria-hidden="true">▦</span> Overview</a>
-      <a href="#timeline" data-nav="timeline"><span aria-hidden="true">◷</span> Recordings <span id="nav-count" class="nav-count">—</span></a>
+      <a href="#timeline" data-nav="timeline"><span aria-hidden="true">◷</span> History <span id="nav-count" class="nav-count">—</span></a>
       <a href="#connections" data-nav="connections"><span aria-hidden="true">⌘</span> Connections</a>
       <a href="#storage" data-nav="storage"><span aria-hidden="true">▤</span> Storage</a>
       <a href="#network" data-nav="network"><span aria-hidden="true">◎</span> Network access</a>
@@ -35,14 +36,23 @@
         <div id="stats" class="stats" aria-label="Camera summary"></div>
         <div class="section-toolbar"><div><h2>Your cameras <span id="camera-count" class="subtle-count">0</span></h2><div class="segmented" role="group" aria-label="Filter cameras"><button data-area="all" class="selected">All cameras</button><button data-area="outside">Outside</button><button data-area="inside">Inside</button></div></div><label class="search"><span aria-hidden="true">⌕</span><input id="camera-search" type="search" placeholder="Find a camera" aria-label="Find a camera"></label></div>
         <div id="camera-grid" class="camera-grid" aria-live="polite"><div class="loading-panel">Loading your camera library…</div></div>
-        <div class="section-toolbar recent-heading"><h2>Recent recordings</h2><a href="#timeline" class="text-link">View all recordings</a></div>
+        <div class="section-toolbar recent-heading"><h2>Recent recordings</h2><a href="#timeline" class="text-link">Explore history</a></div>
         <div id="recent-recordings" class="recordings-list"></div>
       </section>
       <section id="page-timeline" class="page" hidden>
-        <div class="page-heading"><div><div class="eyebrow">YOUR LOCAL LIBRARY</div><h1>Recordings</h1><p>Find a moment. Play it back. Keep what matters.</p></div><span id="recording-total" class="count-label"></span></div>
-        <div class="filters"><label>Camera<select id="filter-camera"><option value="">All cameras</option></select></label><label>Event<select id="filter-event"><option value="">All events</option><option value="motion">Motion</option><option value="manual">Manual recording</option><option value="ding">Doorbell press</option></select></label><label>Date<input type="date" id="filter-date"></label><button class="button secondary" id="clear-filters">Clear filters</button></div>
-        <div id="timeline-list" class="recordings-list"></div>
-        <div class="section-toolbar recent-heading"><div><h2>Camera activity</h2><p class="small muted">Alerts received since the dashboard was connected.</p></div></div><div id="activity-list" class="activity-list"></div>
+        <div class="page-heading"><div><div class="eyebrow">YOUR HOME, THROUGH TIME</div><h1>History &amp; alerts</h1><p>Every notification. Every recorded moment. One timeline.</p></div><button id="refresh-history" class="button secondary">Refresh history</button></div>
+        <div id="history-summary" class="history-summary" aria-label="History summary"></div>
+        <div class="history-filter-panel">
+          <div class="filters history-filters"><label>Time range<select id="history-range"><option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All retained history</option><option value="custom">Choose a date</option></select></label><label>Camera<select id="filter-camera"><option value="">All cameras</option></select></label><label>Event<select id="filter-event"><option value="">All event types</option><option value="motion">Motion</option><option value="person">Person</option><option value="ding">Doorbell press</option><option value="manual">Manual recording</option><option value="error">Recording issue</option></select></label><label>Date<input type="date" id="filter-date"></label><button class="button secondary" id="clear-filters">Reset filters</button></div>
+          <div class="history-search-row"><div class="segmented history-kinds" role="group" aria-label="Filter activity"><button data-history-kind="all" class="selected">All activity</button><button data-history-kind="video">With video</button><button data-history-kind="alerts">Alerts</button><button data-history-kind="issues">Issues</button></div><label class="search history-search"><span aria-hidden="true">⌕</span><input id="history-search" type="search" placeholder="Search cameras, events or notes" aria-label="Search history" maxlength="120"></label></div>
+        </div>
+        <div class="history-chart-panel"><div class="history-chart-heading"><div><h2>Activity at a glance</h2><p class="small muted">Select a time block to narrow the timeline. Times use your browser’s timezone.</p></div><div class="history-legend"><span><i class="legend-video"></i>Video</span><span><i class="legend-alert"></i>Alert only</span><span><i class="legend-issue"></i>Issue</span></div></div><div id="history-chart" class="history-chart" role="group" aria-label="Activity by time"></div><div id="history-axis" class="history-axis"></div><div id="history-focus" class="history-focus" hidden><span id="history-focus-label"></span><button id="clear-history-focus" class="text-button">Show full range</button></div></div>
+        <div id="history-error" class="banner error" role="alert" hidden></div>
+        <div class="section-toolbar history-list-heading"><div><h2>Event timeline</h2><p id="history-count" class="small muted" aria-live="polite">Loading history…</p></div><span class="history-updated" id="history-updated">Newest first</span></div>
+        <div id="history-selected" hidden></div>
+        <div id="timeline-list" class="history-timeline" aria-live="polite"><div class="loading-panel">Loading your history…</div></div>
+        <div class="history-pagination"><button id="history-more" class="button secondary" hidden>Load more activity</button></div>
+        <p class="history-footnote">This history contains events received by this hub and videos saved locally. An alert can have no linked video when recording was paused, busy, failed or its clip expired. Older alerts without a source reference stay separate from recordings.</p>
       </section>
       <section id="page-connections" class="page" hidden>
         <div class="page-heading"><div><div class="eyebrow">MAKE YOURSELF AT HOME</div><h1>Connections</h1><p>Bring your cameras into one place. Credentials stay on this Mac.</p></div></div>

@@ -31,14 +31,14 @@ export class Recorder {
     const abort = new AbortController();
     const slot = { abort, promise: null };
     this.active.set(camera.id, slot);
-    slot.promise = this.capture(camera, reason, abort.signal).finally(() => {
+    slot.promise = this.capture(camera, reason, abort.signal, eventId).finally(() => {
       this.active.delete(camera.id);
       this.lastFinished.set(camera.id, this.now());
     });
     return slot.promise;
   }
 
-  async capture(camera, reason, signal) {
+  async capture(camera, reason, signal, eventId) {
     const createdAt = new Date(this.now()).toISOString();
     const directory = path.join(this.config.outputDirectory, cameraFolder(camera));
     const stem = `${createdAt.replace(/[:.]/g, '-')}_${reason}_${randomUUID().slice(0, 8)}`;
@@ -58,6 +58,7 @@ export class Recorder {
         completedAt: new Date(this.now()).toISOString(), cameraId: camera.id,
         cameraName: camera.name, trigger: reason, source: this.backend.source,
         durationSeconds: Number(video.format.duration), streams: video.streams,
+        ...(eventId ? { sourceEventId: eventId } : {}),
       }, null, 2) + '\n', { mode: 0o600 });
       this.log(`Saved ${final}`);
       return { status: 'complete', file: final, durationSeconds: Number(video.format.duration) };

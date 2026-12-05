@@ -6,11 +6,11 @@ const date = value => new Date(value);
 const time = value => date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const day = value => date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const duration = seconds => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
-const bytes = value => value >= 1024 ** 3 ? `${(value / 1024 ** 3).toFixed(1)} GB` : `${(value / 1024 ** 2).toFixed(1)} MB`;
+const bytes = value => value >= 1024 ** 3 ? `${(value / 1024 ** 3).toFixed(1)} GB` : value >= 1024 ** 2 ? `${(value / 1024 ** 2).toFixed(1)} MB` : value >= 1024 ? `${(value / 1024).toFixed(1)} KB` : `${value} B`;
 const localDay = value => { const d = date(value); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const eventName = value => ({ motion: 'Motion detected', manual: 'Manual recording', ding: 'Doorbell press', person: 'Person detected', error: 'Recording issue' }[value] || value);
 const providerName = value => ({ ring: 'ring', nest: 'Google Nest', tapo: 'tapo' }[value] || value);
-const outside = camera => camera.provider === 'tapo' || camera.id.includes('garage') || /front door|back door|garden|outdoor|garage/i.test(`${camera.name} ${camera.location}`);
+const outside = camera => camera.provider === 'tapo' || camera.id.includes('garage') || /front door|back door|garden|outdoor|garage|outside|exterior|patio|entrance/i.test(`${camera.name} ${camera.location}`);
 function notify(message, error = false) { $('#toast').textContent = message; $('#toast').className = `toast${error ? ' error' : ''}`; $('#toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').hidden = true; }, error ? 8000 : 4500); }
 async function api(url, { method = 'GET', data } = {}) {
   const response = await fetch(url, { method, credentials: 'same-origin', headers: { ...(method !== 'GET' ? { 'X-Hub-CSRF': csrf, 'Content-Type': 'application/json' } : {}) }, ...(data !== undefined ? { body: JSON.stringify(data) } : {}) });
@@ -23,7 +23,7 @@ function route() {
   const page = currentPage();
   document.querySelectorAll('.page').forEach(section => { section.hidden = section.id !== `page-${page}`; });
   document.querySelectorAll('[data-nav]').forEach(link => link.classList.toggle('active', link.dataset.nav === page));
-  $('#breadcrumb-page').textContent = ({ overview: 'Overview', timeline: 'Recordings', connections: 'Connections', storage: 'Storage', network: 'Network access' })[page];
+  $('#breadcrumb-page').textContent = ({ overview: 'Overview', timeline: 'History', connections: 'Connections', storage: 'Storage', network: 'Network access' })[page];
   if (state) { renderTimeline(); renderConnections(); if (page === 'network') void renderNetwork(); }
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -41,7 +41,7 @@ function render() {
   $('#preview-banner').hidden = attached;
   $('#sign-out').hidden = !state.network?.remote;
   $('#today-label').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase();
-  $('#nav-count').textContent = state.summary.clips;
+  $('#nav-count').textContent = state.summary.history ?? state.summary.clips;
   $('#camera-count').textContent = state.cameras.length;
   const statData = [
     ['Cameras connected', `${state.summary.configured}<small>/ ${state.summary.cameras}</small>`, `${state.summary.cameras - state.summary.configured} waiting for setup`, '▦'],
@@ -52,7 +52,6 @@ function render() {
   $('#stats').innerHTML = statData.map(([label, value, note, icon]) => `<div class="stat"><div class="stat-label">${esc(label)}<span class="stat-icon" aria-hidden="true">${icon}</span></div><strong class="stat-value">${value}</strong><div class="stat-note">${esc(note)}</div></div>`).join('');
   renderCameras();
   $('#recent-recordings').innerHTML = state.recordings.length ? state.recordings.slice(0, 4).map(clipRow).join('') : empty('Your first moments will appear here', 'Recordings from connected cameras are saved automatically.');
-  $('#recording-total').textContent = `${state.summary.clips} saved clips`;
   const selectedCamera = $('#filter-camera').value;
   $('#filter-camera').innerHTML = '<option value="">All cameras</option>' + state.cameras.map(camera => `<option value="${esc(camera.id)}">${esc(camera.name)}</option>`).join('');
   $('#filter-camera').value = selectedCamera;
@@ -84,14 +83,6 @@ function renderCameras() {
 function clipRow(clip) {
   const camera = state.cameras.find(camera => clip.cameraId === (camera.provider === 'ring' ? camera.providerId : camera.id));
   return `<article class="recording-row"><button class="clip-thumb" data-play="${clip.id}" aria-label="Play ${esc(clip.cameraName)} ${esc(eventName(clip.trigger))} recording"><img src="${clip.thumbnailUrl}" alt="" loading="lazy"></button><div class="recording-info"><h3>${esc(camera?.name || clip.cameraName)} <span class="tag">${esc(eventName(clip.trigger))}</span></h3><p>${duration(clip.duration)} · ${clip.width} × ${clip.height}${clip.audio ? ' · Audio' : ''}</p></div><div class="recording-time">${time(clip.at)}<span>${day(clip.at)}</span></div><div class="recording-actions"><button class="button compact secondary" data-play="${clip.id}">Play clip</button></div></article>`;
-}
-function renderTimeline() {
-  if (!state) return;
-  const id = $('#filter-camera').value, event = $('#filter-event').value, chosenDate = $('#filter-date').value;
-  const camera = state.cameras.find(camera => camera.id === id);
-  const clips = state.recordings.filter(clip => (!camera || clip.cameraId === (camera.provider === 'ring' ? camera.providerId : camera.id)) && (!event || clip.trigger === event) && (!chosenDate || localDay(clip.at) === chosenDate));
-  $('#timeline-list').innerHTML = clips.length ? clips.map(clipRow).join('') : empty('No recordings found', 'Try another camera, event or date.');
-  $('#activity-list').innerHTML = state.events.length ? state.events.slice(0, 30).map(event => `<div class="activity-row"><span class="tag ${event.type === 'error' ? 'offline' : ''}">${esc(eventName(event.type))}</span><span>${esc(state.cameras.find(camera => camera.id === event.cameraId)?.name || 'Camera')}</span><time datetime="${esc(event.at)}">${day(event.at)} · ${time(event.at)}</time></div>`).join('') : '<div class="empty">New camera alerts will appear here as they arrive.</div>';
 }
 function renderConnections() {
   if (!state) return;
@@ -151,8 +142,11 @@ async function closePlayer() {
   if (session) await api(`/api/live/${session.id}`, { method: 'DELETE' }).catch(() => {});
 }
 async function openClip(id) {
-  const clip = state.recordings.find(clip => clip.id === id);
-  if (!clip) { notify('That clip is no longer in the library.', true); return; }
+  let clip = state.recordings.find(clip => clip.id === id);
+  if (!clip) {
+    try { const event = await api(`/api/history/clip-${encodeURIComponent(id)}`); clip = { ...event.recording, cameraName: event.cameraName, at: event.at, trigger: event.type }; }
+    catch { notify('That clip is no longer in the library.', true); return; }
+  }
   await closePlayer();
   $('#player-title').textContent = clip.cameraName;
   $('#player-detail').textContent = `${eventName(clip.trigger)} · ${day(clip.at)} at ${time(clip.at)}`;
@@ -268,8 +262,7 @@ document.addEventListener('click', async event => {
   } catch (error) { notify(error.message, true); if (target.dataset.record) { target.disabled = false; target.textContent = 'Record clip'; } }
 });
 $('#camera-search').addEventListener('input', event => { query = event.target.value; if (state) renderCameras(); });
-for (const id of ['#filter-camera', '#filter-event', '#filter-date']) $(id).addEventListener('change', renderTimeline);
-$('#clear-filters').addEventListener('click', () => { $('#filter-camera').value = ''; $('#filter-event').value = ''; $('#filter-date').value = ''; renderTimeline(); });
+initializeHistory();
 for (const id of ['#nest-form', '#tapo-form']) $(id).addEventListener('input', () => { $(id).dataset.dirty = 'true'; });
 $('#nest-form').addEventListener('submit', async event => {
   event.preventDefault(); const form = event.currentTarget;

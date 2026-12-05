@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { statfs } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { HubStore } from './store.js';
 import { MediaLibrary } from './media.js';
 import { NestProvider } from './nest.js';
@@ -11,6 +11,7 @@ import { Recorder } from '../recorder.js';
 import { projectDirectory } from '../config.js';
 import { listenForEvents } from '../ring.js';
 import { NeighbourCache, deviceNetwork } from './device-network.js';
+import { buildHistory, queryHistory } from './history.js';
 
 export class HubController {
   constructor(config, runtime = null, options = {}) {
@@ -49,24 +50,29 @@ export class HubController {
     const subscription = listenForEvents(device, (reason, eventId) => { void (async () => {
       const current = this.store.camera(camera.id);
       if (!current.enabled) return;
-      await this.observeRing(camera.providerId, reason);
+      await this.observeRing(camera.providerId, reason, null, eventId);
       const result = await this.runtime.recorder.trigger({ id: current.providerId, name: current.name, enabled: true, triggers: ['motion', 'ding'] }, reason, eventId);
-      await this.observeRing(camera.providerId, reason, result);
+      await this.observeRing(camera.providerId, reason, result, eventId);
     })().catch(() => {}); });
     this.extraRing.set(camera.id, subscription);
   }
-  async observeRing(providerId, reason, result) {
+  async observeRing(providerId, reason, result, sourceId) {
     const camera = this.store.config.cameras.find(camera => camera.provider === 'ring' && camera.providerId === String(providerId));
     if (!camera) return;
-    if (!result) await this.store.event(camera.id, reason);
+    if (!result) {
+      if (sourceId && this.store.events.some(event => event.cameraId === camera.id && event.sourceId === sourceId && event.type === reason)) return;
+      await this.store.event(camera.id, reason, sourceId ? { sourceId } : {});
+    }
     else if (result.status === 'failed') await this.store.event(camera.id, 'error', { message: 'Recording failed. Check camera connectivity.' });
   }
   async startTapoEvents(camera) {
     try {
       const result = await this.onvif.connect(camera.id, this.store.secrets.tapo[camera.id], async type => {
         if (!this.store.camera(camera.id).enabled) return;
-        await this.store.event(camera.id, type);
-        await this.tapoRecorder.trigger({ ...this.store.camera(camera.id), triggers: ['motion'] }, 'motion');
+        const sourceId = randomUUID();
+        await this.store.event(camera.id, type, { sourceId });
+        const result = await this.tapoRecorder.trigger({ ...this.store.camera(camera.id), triggers: ['motion'] }, 'motion', sourceId);
+        if (result.status === 'failed') await this.store.event(camera.id, 'error', { message: 'Recording failed. Check camera connectivity.' });
       });
       this.deviceChecks.set(camera.id, { online: true, checkedAt: new Date().toISOString(), ...result });
       return result;
@@ -99,7 +105,9 @@ export class HubController {
     const type = names.some(name => name.includes('CameraPerson')) ? 'person' : names.some(name => name.includes('CameraMotion')) ? 'motion' : null;
     if (!type) return;
     await this.store.event(camera.id, type, { sourceId: messageId });
-    void this.nestRecorder.trigger({ ...camera, triggers: ['motion'] }, 'motion', messageId).catch(() => {});
+    void this.nestRecorder.trigger({ ...camera, triggers: ['motion'] }, 'motion', messageId).then(async result => {
+      if (result.status === 'failed') await this.store.event(camera.id, 'error', { message: 'Recording failed. Check camera connectivity.' });
+    }).catch(() => {});
   }
   async updateCamera(id, input) {
     const current = this.store.camera(id);
@@ -111,6 +119,15 @@ export class HubController {
     return camera;
   }
   recordingCameraId(camera) { return camera.provider === 'ring' ? camera.providerId : camera.id; }
+  async historyItems() {
+    return buildHistory({ cameras: this.store.config.cameras, recordings: await this.library.scan(), events: this.store.events });
+  }
+  async history(query) { return queryHistory(await this.historyItems(), query); }
+  async historyItem(id) {
+    const item = (await this.historyItems()).find(item => item.id === id);
+    if (!item) throw Object.assign(new Error('History event is no longer available.'), { status: 404 });
+    return item;
+  }
   async state() {
     const recordings = (await this.library.scan()).sort((a, b) => b.at.localeCompare(a.at));
     const neighbours = this.runtime ? await this.neighbours.read() : [];
@@ -137,12 +154,13 @@ export class HubController {
       };
     });
     const fs = await statfs(this.config.outputDirectory);
-    const today = new Date().toLocaleDateString('en-GB', { timeZone: 'Europe/London' });
-    return { name: 'Home Camera Hub', version: '0.3.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime),
+    const today = new Date().toLocaleDateString('en-GB');
+    return { name: 'Home Camera Hub', version: '0.4.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime),
       cameras, recordings: recordings.slice(0, 500).map(item => this.library.publicItem(item)), events: this.store.events.slice(0, 100),
       storage: { bytes: recordings.reduce((sum, item) => sum + item.bytes, 0), freeBytes: fs.bavail * fs.bsize, retentionDays: this.config.retentionDays, path: this.config.outputDirectory },
       summary: { cameras: cameras.length, configured: cameras.filter(camera => camera.configured).length,
-        today: recordings.filter(item => new Date(item.at).toLocaleDateString('en-GB', { timeZone: 'Europe/London' }) === today).length, clips: recordings.length },
+        today: recordings.filter(item => new Date(item.at).toLocaleDateString('en-GB') === today).length, clips: recordings.length,
+        history: buildHistory({ cameras: this.store.config.cameras, recordings, events: this.store.events }).length },
       nest: this.nest.publicStatus(), ringDevices: this.runtime?.cameras.map(item => ({ id: String(item.id), name: item.name, model: item.model })) || [],
     };
   }
@@ -155,7 +173,10 @@ export class HubController {
     let result;
     if (camera.provider === 'ring') result = await this.runtime.recorder.trigger({ id: camera.providerId, name: camera.name, enabled: true, triggers: ['motion', 'ding'] }, 'manual');
     else result = await (camera.provider === 'nest' ? this.nestRecorder : this.tapoRecorder).trigger({ ...camera, triggers: ['motion'] }, 'manual');
-    if (result.status !== 'complete') throw new Error(result.error || 'This camera is already recording.');
+    if (result.status !== 'complete') {
+      if (result.status === 'failed') await this.store.event(camera.id, 'error', { message: 'Recording failed. Check camera connectivity.' });
+      throw new Error(result.error || 'This camera is already recording.');
+    }
     await this.library.scan(true);
     return { status: result.status, duration: result.durationSeconds };
   }

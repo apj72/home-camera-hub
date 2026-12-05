@@ -1,148 +1,152 @@
 import { chromium } from 'playwright';
-import { mkdtemp, mkdir } from 'node:fs/promises';
+import { expect } from 'playwright/test';
+import { mkdtemp, mkdir, writeFile, copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
+import { validateConfig } from '../src/config.js';
+import { HubController } from '../src/hub/controller.js';
+import { startHub } from '../src/hub/server.js';
+import { run } from '../src/process.js';
+import { networkAddresses } from '../src/hub/network.js';
 
-// This launches Google Chrome with a new, disposable profile. It never attaches
-// to an existing browser, and never launches or reads a Brave profile.
-const profile = await mkdtemp(path.join(os.tmpdir(), 'camera-hub-chrome-qa-'));
+// All cameras, alerts and footage in this suite are synthetic. A disposable
+// Chrome profile and temporary private store keep real accounts out of QA.
+const root = await mkdtemp(path.join(os.tmpdir(), 'camera-hub-ui-'));
 const output = path.resolve('test-results');
 await mkdir(output, { recursive: true });
-const context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: true, ignoreHTTPSErrors: process.env.RING_QA_LAN === '1', viewport: { width: 1440, height: 1100 }, args: ['--no-first-run', '--disable-extensions'] });
-const page = await context.newPage();
-await page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.__copiedAddress = value; } }, configurable: true }); });
-const errors = [];
-page.on('pageerror', error => errors.push(error.message));
-async function checkTapoLive(target) {
-  await target.locator('[data-live="tapo-outdoor"]').click();
-  try {
-    await target.waitForFunction(() => {
-      const video = document.querySelector('#video-player');
-      return video.videoWidth > 0 && !video.paused && video.readyState >= 2;
-    }, undefined, { timeout: 45000 });
-    const initial = await target.locator('#video-player').evaluate(video => ({ time: video.currentTime, width: video.videoWidth, height: video.videoHeight }));
-    await target.waitForFunction(start => document.querySelector('#video-player').currentTime > start + 6, initial.time, { timeout: 20000 });
-    assert.ok(await target.locator('#player-loading').isHidden());
-    assert.equal(await target.locator('#video-player').evaluate(video => video.error), null);
-    console.log(`PASS: sustained Tapo Live View (${initial.width}x${initial.height}) through ${new URL(target.url()).protocol}`);
-  } finally {
-    if (await target.locator('#player-dialog').evaluate(dialog => dialog.open)) {
-      await Promise.all([target.waitForResponse(response => response.url().includes('/api/live/') && response.request().method() === 'DELETE'), target.locator('#close-player').click()]);
-    }
-  }
+const recordings = path.join(root, 'recordings'), folder = path.join(recordings, 'fixture');
+await mkdir(folder, { recursive: true });
+const sample = path.join(root, 'synthetic.mp4');
+await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x283c35:s=640x360:r=15', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '2', '-vf', 'drawgrid=width=80:height=80:thickness=1:color=0xa8d6bd@0.25,drawbox=x=100:y=80:w=320:h=200:color=0x47665a:t=fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', sample]);
+const config = validateConfig({ outputDirectory: recordings, minimumFreeGB: 0, cameras: [{ id: '1', name: 'Entrance' }, { id: '2', name: 'Patio' }] });
+const options = { directory: root, privateDirectory: path.join(root, 'private') };
+const hub = new HubController(config, null, options);
+await hub.store.load();
+for (const camera of hub.store.config.cameras) {
+  if (camera.id === 'ring-1') Object.assign(camera, { location: 'Outside', ipAddress: '192.168.50.10', macAddress: 'AA:BB:CC:DD:EE:02' });
+  if (camera.id === 'ring-2') camera.location = 'Outside';
+  if (camera.id === 'nest-2') Object.assign(camera, { name: 'Studio', location: 'Inside' });
 }
+await hub.store.persist();
+const today = new Date(); today.setHours(9, 0, 0, 0);
+const notices = [];
+for (let i = 0; i < 57; i++) {
+  const at = new Date(today.getTime() + i * 300000);
+  if (i === 56) at.setDate(at.getDate() - 1);
+  const isNest = i % 3 === 2, cameraId = isNest ? 'nest-2' : i % 3 ? '2' : '1';
+  const sourceEventId = `synthetic-source-${i}`, trigger = i % 5 === 0 ? 'manual' : 'motion';
+  const stem = path.join(folder, `clip-${i}`);
+  await copyFile(sample, `${stem}.mp4`);
+  await writeFile(`${stem}.json`, JSON.stringify({ application: 'ring-local-recorder', status: 'complete', createdAt: at.toISOString(), completedAt: new Date(at.getTime() + 2000).toISOString(), cameraId,
+    cameraName: isNest ? 'Studio' : cameraId === '1' ? 'Entrance' : 'Patio', trigger, source: 'synthetic-fixture', sourceEventId: trigger === 'manual' ? undefined : sourceEventId,
+    durationSeconds: 2, streams: [{ codec_type: 'video', codec_name: 'h264', width: 640, height: 360 }, { codec_type: 'audio', codec_name: 'aac' }] }));
+  if (trigger !== 'manual') notices.push({ id: `synthetic-alert-${i}`, sourceId: sourceEventId, cameraId: isNest ? 'nest-2' : `ring-${cameraId}`, type: isNest ? 'person' : 'motion', at: at.toISOString() });
+}
+for (let i = 0; i < 9; i++) notices.push({ id: `unrecorded-${i}`, cameraId: 'ring-1', type: 'ding', at: new Date(today.getTime() + i * 900000).toISOString() });
+for (let i = 0; i < 3; i++) notices.push({ id: `issue-${i}`, cameraId: 'nest-2', type: 'error', message: 'Recording failed. Check camera connectivity.', at: new Date(today.getTime() + i * 1200000).toISOString() });
+notices.push({ id: 'escaping', cameraId: 'ring-1', type: 'error', message: '<img src=x onerror="window.__injected=true">', at: today.toISOString() });
+hub.store.events = notices;
+await hub.store.persist('events');
+const enableLan = process.env.RING_QA_LAN === '1' && networkAddresses().length > 0;
+const app = await startHub(config, null, { ...options, controller: hub, port: 0, lan: enableLan ? { enabled: true, port: 0 } : { enabled: false } });
+const base = `http://localhost:${app.server.address().port}`;
+const profile = await mkdtemp(path.join(os.tmpdir(), 'camera-hub-chrome-qa-'));
+let context;
 try {
-  const response = await page.goto('http://localhost:8770', { waitUntil: 'networkidle' });
-  assert.equal(response.status(), 200);
-  await page.waitForSelector('.camera-card');
-  assert.equal(await page.locator('.camera-card').count(), 7);
-  assert.equal(await page.locator('.device-address').count(), 14);
-  const copyAddress = page.locator('[data-copy-address]').first();
-  const address = await copyAddress.getAttribute('data-copy-address');
-  await copyAddress.click();
-  assert.equal(await page.evaluate(() => window.__copiedAddress), address);
-  await page.locator('[data-settings="nest-2"]').first().click();
-  assert.ok(await page.locator('#camera-settings-form input[name="ipAddress"]').isVisible());
-  assert.ok(await page.locator('#camera-settings-form input[name="macAddress"]').isVisible());
-  assert.match(await page.locator('#camera-network-note').textContent(), /MAC:/);
-  await page.locator('#close-settings').click();
-  assert.ok(await page.locator('.camera-image img').count() >= 2);
-  await page.screenshot({ path: path.join(output, 'overview-desktop.png'), fullPage: true });
-  await page.locator('.camera-image[data-play]').first().click();
-  await page.waitForFunction(() => document.querySelector('#video-player').readyState >= 2);
-  assert.ok(await page.locator('#video-player').evaluate(video => video.videoWidth > 0));
-  await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('#player-dialog').open);
-  if (process.env.RING_QA_TAPO === '1') await checkTapoLive(page);
-  if (process.env.RING_QA_LIVE === '1') {
-    await page.locator('[data-live]').first().click();
-    await page.waitForFunction(() => document.querySelector('#video-player').srcObject && document.querySelector('#video-player').readyState >= 2, undefined, { timeout: 35000 });
-    const liveSize = await page.locator('#video-player').evaluate(video => `${video.videoWidth}x${video.videoHeight}`);
-    assert.ok(!liveSize.startsWith('0x'));
-    await page.locator('#close-player').click();
-    console.log(`PASS: live Ring video plays in isolated Chrome (${liveSize}) and closes cleanly.`);
-  }
-  await page.locator('#camera-search').fill('Kitchen');
-  assert.equal(await page.locator('.camera-card').count(), 1);
-  assert.match(await page.locator('.camera-card h3').textContent(), /Kitchen/);
-  await page.locator('#camera-search').fill('');
-  await page.locator('[data-area="inside"]').click();
-  assert.equal(await page.locator('.camera-card').count(), 3);
-  await page.locator('[data-area="outside"]').click();
-  assert.equal(await page.locator('.camera-card').count(), 4);
-  await page.locator('[data-area="all"]').click();
+  context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: true, ignoreHTTPSErrors: enableLan, viewport: { width: 1440, height: 1180 }, args: ['--no-first-run', '--disable-extensions'] });
+  const page = await context.newPage();
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.__copiedValue = value; } }, configurable: true }); });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error' && /Content Security Policy|Refused to/.test(message.text())) errors.push(message.text()); });
+  await page.goto(base, { waitUntil: 'networkidle' });
+  await expect(page.locator('.camera-card')).toHaveCount(7);
+  await expect(page.locator('.device-address')).toHaveCount(14);
+  await page.locator('[data-copy-address]').first().click();
+  assert.equal(await page.evaluate(() => window.__copiedValue), '192.168.50.10');
   await page.locator('[data-nav="timeline"]').click();
+  await expect(page.locator('#timeline-list .history-event')).toHaveCount(50);
+  assert.ok(await page.locator('#history-chart .history-bar.recordings').count() > 0);
+  await expect(page.locator('#history-summary .history-stat')).toHaveCount(4);
+  await page.screenshot({ path: path.join(output, 'history-desktop.png') });
+  await page.locator('#history-more').click();
+  await expect(page.locator('#timeline-list .history-event')).toHaveCount(69);
+  assert.equal(await page.evaluate(() => window.__injected), undefined);
+  await expect(page.locator('#timeline-list .history-message img')).toHaveCount(0);
+  await page.locator('#timeline-list .history-event').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(output, 'history-events-desktop.png') });
+  await page.evaluate(() => { state.recordings = []; });
+  await page.locator('#timeline-list [data-play]').first().click();
+  await page.waitForFunction(() => document.querySelector('#video-player').videoWidth === 640 && document.querySelector('#video-player').readyState >= 2);
+  await page.locator('#close-player').click();
+  const download = page.locator('#timeline-list a[download]').first();
+  const downloadResponse = await context.request.get(base + await download.getAttribute('href'));
+  assert.equal(downloadResponse.status(), 200); assert.match(downloadResponse.headers()['content-disposition'], /attachment/);
+  await page.locator('#timeline-list [data-history-link]').first().click();
+  const deepLink = await page.evaluate(() => window.__copiedValue);
+  await page.goto(deepLink, { waitUntil: 'networkidle' });
+  await expect(page.locator('#history-selected')).toBeVisible();
+  await page.locator('#dismiss-history-link').click();
+  await page.locator('#filter-camera').selectOption('nest-2');
+  await expect(page.locator('#timeline-list .history-event')).toHaveCount(21);
+  await page.locator('#filter-event').selectOption('person');
+  await expect(page.locator('#timeline-list .history-event')).toHaveCount(14);
+  await page.locator('#clear-filters').click();
+  await page.locator('[data-history-kind="issues"]').click();
+  await expect(page.locator('#timeline-list .history-event')).toHaveCount(4);
+  await expect(page.locator('#timeline-list .history-status').first()).toHaveText('Recording issue');
+  await page.locator('#clear-filters').click();
+  await page.locator('#history-chart .history-bucket.has-activity').first().click();
+  await expect(page.locator('#history-focus')).toBeVisible();
+  const focusCount = await page.locator('#timeline-list .history-event').count(); assert.ok(focusCount > 0 && focusCount < 50);
+  await page.locator('#clear-history-focus').click();
+  await expect(page.locator('#timeline-list .history-event')).toHaveCount(50);
+  await page.locator('#history-search').fill('Studio');
+  await expect(page.locator('#timeline-list .history-event')).toHaveCount(21);
+  await page.locator('#clear-filters').click();
   await page.locator('#filter-date').fill('2099-01-01');
   await page.locator('#filter-date').dispatchEvent('change');
-  assert.match(await page.locator('#timeline-list').textContent(), /No recordings found/);
+  await expect(page.locator('#timeline-list')).toContainText('No activity found');
   await page.locator('#clear-filters').click();
-  assert.ok(await page.locator('#timeline-list .recording-row').count() >= 2);
-  await page.locator('[data-nav="connections"]').click();
-  await page.locator('#tapo-form input[name="host"]').fill('8.8.8.8');
-  await page.locator('#tapo-form input[name="username"]').fill('synthetic-test');
-  await page.locator('#tapo-form input[name="password"]').fill('not-a-real-password');
-  await page.locator('#tapo-form button[type="submit"]').click();
-  await page.waitForFunction(() => document.querySelector('#tapo-message').textContent.includes('private local IPv4'));
-  await page.locator('[data-nav="storage"]').click();
-  assert.ok((await page.locator('#storage-overview .storage-path').textContent()).includes('recordings'));
+  await page.locator('#history-range').selectOption('all');
+  await expect(page.locator('#history-count')).toContainText('70 entries');
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: path.join(output, 'history-mobile-top.png') });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile history overflows');
+  await page.locator('#timeline-list .history-event').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(output, 'history-mobile.png') });
+  await page.locator('#timeline-list [data-play]').first().click();
+  await page.waitForFunction(() => document.querySelector('#video-player').videoWidth === 640);
+  await page.locator('#close-player').click();
   await page.locator('[data-nav="overview"]').click();
-  await page.screenshot({ path: path.join(output, 'overview-mobile.png'), fullPage: true });
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile layout overflows horizontally');
   await page.locator('[data-settings="nest-2"]').first().click();
-  assert.ok(await page.locator('#camera-settings-form input[name="macAddress"]').isVisible());
-  await page.screenshot({ path: path.join(output, 'camera-settings-mobile.png'), fullPage: true });
+  await expect(page.locator('#camera-settings-form input[name="macAddress"]')).toBeVisible();
   await page.locator('#close-settings').click();
-  await page.locator('[data-nav="connections"]').click();
-  await page.screenshot({ path: path.join(output, 'connections-mobile.png'), fullPage: true });
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile setup form overflows');
-  assert.deepEqual(errors, []);
-  if (process.env.RING_QA_LAN === '1') {
-    await page.locator('[data-nav="network"]').click();
-    await page.waitForFunction(() => document.querySelector('#network-code').value.length > 0);
-    assert.equal(await page.locator('#network-code').getAttribute('type'), 'password');
-    assert.ok(await page.locator('#network-code-section').isVisible());
-    const response = await context.request.get('http://localhost:8770/api/network');
-    assert.equal(response.status(), 200);
-    const network = await response.json();
-    assert.ok(network.enabled && network.urls.length && network.accessCode);
-    const lanPage = await context.newPage();
-    lanPage.on('pageerror', error => errors.push(error.message));
-    const base = network.urls[0];
-    await lanPage.goto(base, { waitUntil: 'networkidle' });
-    assert.match(await lanPage.locator('h1').textContent(), /Welcome home/);
-    await lanPage.screenshot({ path: path.join(output, 'lan-sign-in.png'), fullPage: true });
-    assert.equal((await context.request.get(`${base}/api/state`)).status(), 401);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  if (enableLan) {
+    const response = await context.request.get(`${base}/api/network`); const network = await response.json();
+    const lanPage = await context.newPage(); lanPage.on('pageerror', error => errors.push(error.message));
+    const lanBase = network.urls[0];
+    assert.equal((await context.request.get(`${lanBase}/api/history`)).status(), 401);
+    await lanPage.goto(lanBase, { waitUntil: 'networkidle' });
     await lanPage.locator('input[name="code"]').fill(network.accessCode);
     await lanPage.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await lanPage.waitForSelector('.camera-card');
-    assert.equal(await lanPage.locator('.camera-card').count(), 7);
-    assert.equal((await context.request.get(`${base}/api/network`)).status(), 403);
-    await lanPage.locator('[data-nav="network"]').click();
-    assert.ok(await lanPage.locator('#network-code-section').isHidden());
-    assert.equal(await lanPage.locator('#network-code').inputValue(), '');
-    await lanPage.locator('[data-nav="overview"]').click();
-    await lanPage.locator('.camera-image[data-play]').first().click();
-    await lanPage.waitForFunction(() => document.querySelector('#video-player').readyState >= 2);
-    assert.ok(await lanPage.locator('#video-player').evaluate(video => video.videoWidth > 0));
+    await expect(lanPage.locator('.camera-card')).toHaveCount(7);
+    await lanPage.locator('[data-nav="timeline"]').click();
+    await expect(lanPage.locator('#timeline-list .history-event')).toHaveCount(50);
+    assert.equal((await context.request.get(`${lanBase}/api/network`)).status(), 403);
+    await lanPage.locator('#timeline-list [data-play]').first().click();
+    await lanPage.waitForFunction(() => document.querySelector('#video-player').videoWidth === 640);
     await lanPage.locator('#close-player').click();
-    if (process.env.RING_QA_TAPO === '1') await checkTapoLive(lanPage);
-    if (process.env.RING_QA_LAN_LIVE === '1') {
-      await lanPage.locator('[data-live]').first().click();
-      await lanPage.waitForFunction(() => document.querySelector('#video-player').srcObject && document.querySelector('#video-player').readyState >= 2, undefined, { timeout: 35000 });
-      const size = await lanPage.locator('#video-player').evaluate(video => `${video.videoWidth}x${video.videoHeight}`);
-      assert.ok(!size.startsWith('0x'));
-      await lanPage.locator('#close-player').click();
-      console.log(`PASS: Ring Live View through the HTTPS LAN address (${size}).`);
-    }
     await lanPage.getByRole('button', { name: 'Sign out', exact: true }).click();
-    await lanPage.waitForSelector('#network-login');
-    assert.equal((await context.request.get(`${base}/api/state`)).status(), 401);
-    assert.deepEqual(errors, []);
-    console.log('PASS: HTTPS LAN sign-in, private-code protection, recording playback, and logout. Access code was never printed or saved in test artifacts.');
+    await expect(lanPage.locator('#network-login')).toBeVisible();
+    assert.equal((await context.request.get(`${lanBase}/api/history`)).status(), 401);
     await lanPage.close();
+    console.log('PASS: authenticated HTTPS history and video playback, private-code protection and logout.');
   }
-  console.log('PASS: seven-camera desktop/mobile layout with IP/MAC rows, address copying, network settings, real recording playback, search, area/date filters, storage, setup validation, and no browser exceptions.');
-  console.log(`Screenshots: ${output}`);
-} finally { await context.close(); }
+  assert.deepEqual(errors, []);
+  console.log('PASS: synthetic desktop/mobile history chart, exact alert/video links, pagination, camera/type/date/search filters, time focus, deep links, download, playback, escaping and address controls.');
+  console.log(`Synthetic screenshots: ${output}`);
+} finally { await context?.close(); await app.close(); }

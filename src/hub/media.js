@@ -40,7 +40,7 @@ export class MediaLibrary {
           const item = { id, file: video, cameraId: String(metadata.cameraId), cameraName: metadata.cameraName,
             trigger: metadata.trigger, at: metadata.createdAt, duration: metadata.durationSeconds,
             width: videoStream?.width, height: videoStream?.height, bytes: info.size,
-            audio: metadata.streams?.some(stream => stream.codec_type === 'audio'), source: metadata.source };
+            audio: metadata.streams?.some(stream => stream.codec_type === 'audio'), source: metadata.source, sourceEventId: metadata.sourceEventId };
           items.set(id, item);
         } catch (error) { if (!['ENOENT', 'SyntaxError'].includes(error.code || error.name)) throw error; }
       }
@@ -66,7 +66,7 @@ export class MediaLibrary {
     return { ...item, file };
   }
   publicItem(item) {
-    const { file, ...safe } = item;
+    const { file, sourceEventId, ...safe } = item;
     return { ...safe, videoUrl: `/api/recordings/${item.id}/video`, thumbnailUrl: `/api/recordings/${item.id}/thumbnail` };
   }
   async thumbnail(id) {

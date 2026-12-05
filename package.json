@@ -1,6 +1,6 @@
 {
   "name": "home-camera-hub",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "A local camera dashboard and event recorder for Ring, Google Nest and Tapo on macOS",
