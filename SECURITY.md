@@ -14,6 +14,8 @@ Recordings and cached thumbnails contain personal video. Treat backup/export pat
 
 Saved overview stills are private camera imagery under `.cache/stills/`. They are excluded from Git and transfer packages, served only after authentication, and marked `no-store`. Manual refresh requires CSRF verification and uses the existing camera credentials on the server. Temporary preview video is removed after frame extraction or a failed capture. Browser polling never wakes cameras. Saved stills remain until replaced or the local still cache is removed; recording retention does not delete them.
 
+Local AI sends sampled frames to the hub's own loopback Ollama process with cloud features disabled. Initial setup downloads a pinned runtime and model from their official sources. The hub verifies the runtime archive checksum, code signature and installed model manifest digest. AI state, results and downloaded models live in the private Application Support directory outside Git and the release ZIP. Temporary frames are removed after extraction, and periodic cleanup drops saved observations when their source disappears. Model output is displayed as escaped text and has no ability to trigger security actions. AI management requires a localhost session and CSRF verification. Viewing observations requires the usual authenticated dashboard session.
+
 ## Reporting a vulnerability
 
 Do not include real tokens, secrets, private addresses, footage or full provider responses in public issues. Use GitHub private vulnerability reporting if enabled for this repository. If it is unavailable, open an issue requesting a private contact channel without disclosing the exploit or sensitive data.

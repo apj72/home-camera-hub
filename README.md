@@ -4,6 +4,8 @@ A local camera dashboard and recorder for **Ring, Google Nest and Tapo**, built 
 
 The dashboard runs on your Mac. Recorded footage stays on your chosen local disk. Ring and Nest authentication, notifications and streaming still use their providers' internet services; Tapo connects over your local network.
 
+[Download the Apple Silicon installer from GitHub Releases](https://github.com/apj72/home-camera-hub/releases/latest)
+
 ## Features
 
 - Camera overview with connection status, battery readings where available, and IP/MAC details for DHCP reservations.
@@ -14,6 +16,7 @@ The dashboard runs on your Mac. Recorded footage stays on your chosen local disk
 - A visual history dashboard combining alerts, recording issues and saved video with a horizontal icon timeline.
 - Camera/event/date/search filters, video/alert/issue views, linked-alert details, zoomable camera lanes and shareable event links.
 - Local video playback, downloads and configurable retention.
+- Optional automatic AI observations for saved stills and new Ring, Nest and Tapo recordings, with searchable descriptions and object tags.
 - Optional authenticated HTTPS access from other devices on your private network.
 - A macOS login service that keeps the server awake while allowing its display to sleep.
 - A consistent application folder, private persistent data outside the code, and Ring/Nest/Tapo connection credentials in the macOS login Keychain.
@@ -33,7 +36,9 @@ The main recorder currently requires at least one enabled Ring camera to start. 
 
 ## Install
 
-For an existing server, extract the latest transfer ZIP **separately**, for example in Downloads, and double-click **Install.command**. **Update.command** uses the same installer. It detects the old `~/git-repos/ring-local-recorder` installation and migrates it to `~/git-repos/home-camera-hub`, preserving camera connections and data. Do not rename, delete or manually replace your existing installation first.
+Download the **home-camera-hub-mac.zip** asset under [GitHub Releases](https://github.com/apj72/home-camera-hub/releases/latest). The release page also provides a SHA-256 checksum. GitHub's **Source code** archives are for development and omit the bundled runtime.
+
+For an existing server, extract the ZIP **separately**, for example in Downloads, and double-click **Install.command**. **Update.command** uses the same installer. It detects the old `~/git-repos/ring-local-recorder` installation and migrates it to `~/git-repos/home-camera-hub`, preserving camera connections and data. Keep the existing installation in place so the installer can find it.
 
 The installer prints the release source/version, detected installation, new destination and currently running dashboard version. It validates the bundled runtime and dependencies and prepares the precompiled Keychain helper before stopping the old recorder. Approve macOS Keychain access if requested. Success is reported only after the new service answers with the expected version. Existing connections, settings, certificates and recordings are retained; there is no need to sign in again.
 
@@ -148,11 +153,17 @@ Clips are written beneath `recordings/` with JSON metadata containing timestamps
 
 ## Automatic local AI recognition
 
-On the server Mac, open **http://localhost:8770/#ai** and choose **Enable automatic recognition**. The hub installs the verified Ollama runtime and Qwen3-VL 4B model inside its private data folder. Setup needs internet access, about 3.5 GB of downloads and at least 6 GB of free disk space. AI requires Apple Silicon and [macOS 14 or newer](https://docs.ollama.com/macos). The standard installer still supports macOS 13.5.
+1. On the server Mac, open **http://localhost:8770/#ai** and choose **Enable automatic recognition**.
+2. Leave the hub running while it downloads and verifies Ollama and Qwen3-VL 4B. The AI page shows progress, and you can close the browser during setup. Setup needs internet access, about 3.5 GB of downloads and at least 6 GB of free space. AI requires Apple Silicon and [macOS 14 or newer](https://docs.ollama.com/macos). The base recorder supports macOS 13.5.
+3. After **Automatic recognition on** appears, record a short clip or refresh a saved still. Watch the queue on the AI page, then open the observation or its linked video.
 
 Once enabled, the hub analyses saved stills and samples new recordings in the background. It shows observations on camera cards, in the selected timeline event and on the AI page. Search history for terms such as `person`, `vehicle` or `parcel`. It works with saved video from Ring, Nest and Tapo, including manual clips. The model runs locally and camera frames stay on the Mac. The hub prioritizes recording and live view, and uses existing footage so recognition does not wake battery cameras.
 
-Recordings from before the first enablement are excluded. Alerts without saved footage remain visible in History. AI descriptions are observations from samples, and can miss objects or mislabel them. Use the linked video to check a result. **Pause recognition** stops the local AI process. **Remove AI downloads** frees the model and runtime storage while keeping observations whose source still exists. The iMac keeps AI settings and downloads across hub updates.
+Recognition includes existing saved stills and clips captured after first enablement. Alerts without linked video stay visible in History. AI samples a few frames per clip and can miss or mislabel objects, especially at night or in poor visibility. Use the linked video to review a result.
+
+Use **Retry setup / failed analyses** if a download or analysis fails. **Pause recognition** stops the local AI process and **Remove AI downloads** frees the model and runtime storage. Saved observations are kept while their source remains available, subject to the private history limit. AI settings and downloads persist across hub updates. Only the server's localhost dashboard can manage AI. Authenticated viewers on the home network can read observations.
+
+See [the AI design notes](https://github.com/apj72/home-camera-hub/blob/main/future_design.md) for implementation details and open work.
 
 ## History dashboard
 
