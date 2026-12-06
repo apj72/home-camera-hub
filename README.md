@@ -114,6 +114,18 @@ On the server Mac, choose **Network access → Enable local network access**. Us
 
 LAN requests require an access-code session. The access code and its management controls are available only through a loopback connection on the server. The server checks peers, Host, Origin and CSRF tokens. This app is designed for a trusted private network: do not expose it through router port forwarding or public hosting.
 
+### Automatic certificate setup on a viewing Mac
+
+1. Update the server using `Update.command`. On the server Mac, open **http://localhost:8770 → Network access**, and enable network access.
+2. Choose **Create Mac certificate installer**. This prepares the hub’s trusted root and replacement server certificate if needed, then downloads **Camera-Hub-Mac-Setup.zip**. If trusted access is already prepared, choose **Download Mac certificate installer** instead. Creating the bundle does not change any Mac’s Keychain.
+3. Copy the ZIP to the Mac you use to view the hub. Extract it and double-click **Trust Camera Hub.command** inside **Camera Hub Mac Setup**. Keep the complete folder together. No Node.js, Homebrew or camera-server installation is needed on this Mac.
+4. Approve macOS certificate authorization if asked. The installer verifies the root fingerprint, certificate chain and actual HTTPS connection before adding trust, limits SSL trust to the bundled hub hostname for the current Mac account, and checks macOS verification afterwards. It skips changes if the hub is already trusted.
+5. Quit and reopen your browser, then visit the address printed by the installer. It does not open or modify any browser.
+
+The generated ZIP contains only public certificates, the local hub address, fingerprint, instructions and the standalone command. Compare its fingerprint with the server’s Network access page. It contains no passwords, provider tokens or private keys. Existing browsers may need to trust the replacement certificate after the first preparation. The bundle is specific to your server and stays out of public Git.
+
+For a read-only check, run `/bin/bash './Trust Camera Hub.command' --check` from the extracted folder. To undo user trust, run `/bin/bash './Trust Camera Hub.command' --remove`; this removes user trust settings for that root, including any other user trust settings for the same root, and leaves its public certificate in Keychain. Profile-managed or administrator trust is not removed. If macOS blocks the downloaded command, review it and use **System Settings → Privacy & Security → Open Anyway** for this installer. [Apple’s guidance](https://support.apple.com/en-us/102445). Do not disable Gatekeeper globally.
+
 ### iPhone Home Screen app
 
 Camera Hub can open as a standalone Home Screen web app, with the same connected cameras, live views, history, event details and recordings. The server Mac must be awake and the iPhone connected to the home network. It needs no App Store or Apple developer account. Background push notifications and access over mobile data are not included.

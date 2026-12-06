@@ -132,6 +132,10 @@ async function renderNetwork() {
     $('#phone-prepare-remote').hidden = network.enabled && (network.trustReady || state.network.canManage);
     $('#phone-trust-ready').hidden = !network.enabled || !network.trustReady;
     $('#root-fingerprint').textContent = network.rootFingerprint || '';
+    $('#create-mac-installer').hidden = !network.enabled || network.trustReady || !state.network.canManage;
+    $('#mac-trust-prepare-note').hidden = !network.enabled || network.trustReady || !state.network.canManage;
+    $('#download-mac-installer').hidden = !network.enabled || !network.trustReady;
+    $('#mac-trust-remote-note').hidden = network.enabled && (network.trustReady || state.network.canManage);
     $('#phone-install-status').textContent = matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'You’re using the Home Screen app.' : 'Add Camera Hub to your Home Screen after the one-time setup below.';
     $('#network-management-note').textContent = state.network.canManage ? 'The access code is shown only on this Mac. Creating a new code signs out other devices. Your router settings are unchanged.' : 'View or reset the access code on the server Mac at http://localhost:8770.';
   } catch (error) { notify(error.message, true); }
@@ -312,6 +316,16 @@ $('#prepare-phone-trust').addEventListener('click', async event => {
   try { await api('/api/network/prepare-trust', { method: 'POST', data: {} }); await refresh(); await renderNetwork(); notify('iPhone access prepared. Continue setup in Safari on your iPhone.'); }
   catch (error) { notify(error.message, true); }
   finally { button.disabled = false; button.textContent = 'Prepare iPhone access'; }
+});
+$('#create-mac-installer').addEventListener('click', async event => {
+  const button = event.currentTarget; button.disabled = true; button.textContent = 'Preparing installer…';
+  try {
+    await api('/api/network/prepare-trust', { method: 'POST', data: {} });
+    await refresh(); await renderNetwork();
+    $('#download-mac-installer').click();
+    notify('Copy the downloaded installer ZIP to the Mac you use to view the hub.');
+  } catch (error) { notify(error.message, true); }
+  finally { button.disabled = false; button.textContent = 'Create Mac certificate installer'; }
 });
 $('#reveal-network-code').addEventListener('click', event => {
   const visible = $('#network-code').type === 'text';

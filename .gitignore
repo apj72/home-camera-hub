@@ -47,6 +47,9 @@ index[0-9]*.ts
 !public/icons/icon-192.png
 !public/icons/icon-512.png
 *.mobileconfig
+hub-url.txt
+root-fingerprint.txt
+Camera Hub Mac Setup/
 *.webp
 *.zip
 *.partial.*

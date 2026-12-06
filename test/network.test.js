@@ -83,6 +83,7 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   assert.equal(manifest.display, 'standalone'); assert.equal(manifest.scope, '/');
   assert.match(root.body, /apple-mobile-web-app-capable/);
   assert.equal((await request(base, '/api/network/trust-profile')).status, 401);
+  assert.equal((await request(base, '/api/network/mac-installer')).status, 401);
   assert.equal((await request(base, '/api/login', { method: 'POST', headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' }, data: { code: localSettings.accessCode } })).status, 403);
   const login = await request(base, '/api/login', { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' }, data: { code: localSettings.accessCode } });
   assert.equal(login.status, 200);
@@ -123,6 +124,10 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   assert.deepEqual(Buffer.from(/<data>([^<]+)<\/data>/.exec(profile.body)[1], 'base64'), new X509Certificate(ca).raw);
   assert.ok(!profile.body.includes('PRIVATE KEY'));
   assert.equal((await request(base, '/api/network/trust-profile', { ca })).status, 401);
+  const installer = await request(base, '/api/network/mac-installer', { headers, ca });
+  assert.equal(installer.status, 200);
+  assert.equal(installer.headers['content-type'], 'application/zip');
+  assert.match(installer.headers['content-disposition'], /Camera-Hub-Mac-Setup.zip/);
   const reloaded = new NetworkAccess(app.hub.store);
   const persisted = await reloaded.certificate();
   assert.equal(new X509Certificate(persisted.cert).fingerprint256, trustedSettings.certificateFingerprint);

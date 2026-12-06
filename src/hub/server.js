@@ -5,6 +5,7 @@ import { projectDirectory } from '../config.js';
 import { HubController } from './controller.js';
 import { sendFile } from './media.js';
 import { NetworkAccess, HTTPS_PORT, isLoopback, isPrivateAddress } from './network.js';
+import { macTrustInstaller } from './mac-installer.js';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t' };
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
@@ -85,6 +86,11 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
       if (url.pathname === '/api/history' && req.method === 'GET') { json(res, await hub.history(Object.fromEntries(url.searchParams))); return; }
       if (/^\/api\/history\/[a-zA-Z0-9-]{1,100}$/.test(url.pathname) && req.method === 'GET') { json(res, await hub.historyItem(url.pathname.split('/').at(-1))); return; }
       if (url.pathname.startsWith('/api/network')) {
+        if (url.pathname === '/api/network/mac-installer' && req.method === 'GET') {
+          const archive = await macTrustInstaller(network);
+          res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="Camera-Hub-Mac-Setup.zip"', 'Content-Length': archive.length });
+          res.end(archive); return;
+        }
         if (url.pathname === '/api/network/trust-profile' && req.method === 'GET' && network.trust.root) {
           res.writeHead(200, { 'Content-Type': 'application/x-apple-aspen-config', 'Content-Disposition': 'attachment; filename="Home-Camera-Hub.mobileconfig"' });
           res.end(network.trust.profile()); return;
