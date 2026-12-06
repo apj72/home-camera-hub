@@ -84,6 +84,7 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
       }
       if (url.pathname === '/api/state' && req.method === 'GET') { json(res, { ...await hub.state(), network: { ...network.publicStatus(), canManage: local, remote: !local } }); return; }
       if (url.pathname === '/api/history' && req.method === 'GET') { json(res, await hub.history(Object.fromEntries(url.searchParams))); return; }
+      if (url.pathname === '/api/stills/refresh' && req.method === 'POST') { json(res, hub.queueStills(), 202); return; }
       if (/^\/api\/history\/[a-zA-Z0-9-]{1,100}$/.test(url.pathname) && req.method === 'GET') { json(res, await hub.historyItem(url.pathname.split('/').at(-1))); return; }
       if (url.pathname.startsWith('/api/network')) {
         if (url.pathname === '/api/network/mac-installer' && req.method === 'GET') {
@@ -108,6 +109,10 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
         if (url.pathname === '/api/network/rotate' && req.method === 'POST') { await network.rotate(); json(res, network.localStatus()); return; }
       }
       let match;
+      if ((match = /^\/api\/cameras\/([a-zA-Z0-9-]+)\/still$/.exec(url.pathname))) {
+        if (req.method === 'POST') { json(res, await hub.refreshStill(match[1])); return; }
+        if (['GET', 'HEAD'].includes(req.method)) { await sendFile(req, res, hub.stills.file(hub.store.camera(match[1]), url.searchParams.get('version')), 'image/jpeg'); return; }
+      }
       if ((match = /^\/api\/recordings\/([a-f0-9]{24})\/(video|thumbnail)$/.exec(url.pathname)) && ['GET', 'HEAD'].includes(req.method)) {
         const item = await hub.library.get(match[1]);
         if (match[2] === 'thumbnail') await sendFile(req, res, await hub.library.thumbnail(match[1]), 'image/jpeg', { cache: true });
@@ -133,7 +138,7 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
         if (!local || encrypted) throw new Error('Complete Google authorization at http://localhost:8770 on the server Mac.');
         json(res, { url: hub.nest.authorize() }); return;
       }
-      if (url.pathname === '/api/nest/discover' && req.method === 'POST') { json(res, await hub.nest.discover()); hub.nest.startEvents(); return; }
+      if (url.pathname === '/api/nest/discover' && req.method === 'POST') { json(res, await hub.nest.discover()); hub.nest.startEvents(); hub.seedStills(); return; }
       json(res, { error: 'Not found.' }, 404);
     } catch (error) {
       if (res.headersSent) { res.destroy(); return; }

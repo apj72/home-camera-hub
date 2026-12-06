@@ -1,5 +1,6 @@
 /* Home Camera Hub. All footage and setup requests go to this local server. */
 let state, csrf = '', area = 'all', query = '', playerSession = null, peer = null, hls = null, liveTimer = null, playbackTimer = null, toastTimer;
+const stillRequests = new Set();
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const date = value => new Date(value);
@@ -69,12 +70,17 @@ function networkRow(camera, key, label) {
   return `<div class="device-address"><span>${label}</span><span class="address-value${value ? '' : ' muted'}" title="${esc(source)}">${esc(value || 'Not available')}</span>${value ? `<button class="address-copy" data-copy-address="${esc(value)}" aria-label="Copy ${label} for ${esc(camera.name)}">Copy</button>` : `<button class="address-copy" data-settings="${esc(camera.id)}" aria-label="Add ${label} for ${esc(camera.name)}">Add</button>`}</div>`;
 }
 function renderCameras() {
+  const stillsBusy = state.cameras.some(camera => camera.still?.refreshing || camera.still?.queued) || stillRequests.size > 0;
+  $('#refresh-all-stills').disabled = stillsBusy || !state.cameras.some(camera => camera.canRefreshStill);
+  $('#refresh-all-stills').textContent = stillsBusy ? 'Refreshing stills…' : 'Refresh all stills';
   const cameras = state.cameras.filter(camera => (area === 'all' || (area === 'outside') === outside(camera)) && `${camera.name} ${camera.location} ${camera.provider}`.toLowerCase().includes(query.toLowerCase()));
   $('#camera-grid').innerHTML = cameras.map(camera => {
-    const labels = { setup: 'Setup required', paused: 'Paused', ready: 'Connected', unverified: 'Not verified', offline: 'Offline', recording: 'Recording' };
+    const labels = { setup: 'Setup required', paused: 'Paused', ready: 'Connected', unverified: 'Not verified', offline: 'Offline', recording: 'Recording', capturing: 'Capturing still' };
     const poster = camera.latest;
+    const still = camera.still, refreshing = still?.refreshing || stillRequests.has(camera.id), queued = still?.queued;
     return `<article class="camera-card" data-camera="${esc(camera.id)}">
-      ${poster ? `<button class="camera-image" data-play="${poster.id}" aria-label="Play latest ${esc(camera.name)} recording"><img src="${poster.thumbnailUrl}" alt="Latest recording from ${esc(camera.name)}" loading="lazy"><span class="image-shade"></span><span class="recorded-label">LATEST RECORDING</span><span class="image-time">${day(poster.at)} · ${time(poster.at)}</span><span class="image-duration">${duration(poster.duration)}</span></button>` : `<div class="camera-image placeholder${outside(camera) ? '' : ' inside'}"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="10" width="23" height="20" rx="4"/><path d="m28 16 8-4v16l-8-4"/><circle cx="16" cy="20" r="5"/></svg><span>${camera.configured ? 'Waiting for the first recording' : 'Connect to bring this view home'}</span></div>`}
+      ${still?.available ? `<a class="camera-image saved-still" href="${esc(still.url)}" target="_blank" rel="noreferrer" aria-label="View saved still from ${esc(camera.name)}"><img src="${esc(still.url)}" alt="Saved camera view from ${esc(camera.name)}" loading="lazy"><span class="image-shade"></span><span class="recorded-label">SAVED STILL</span><span class="image-time">${day(still.at)} · ${time(still.at)}</span></a>` : poster ? `<button class="camera-image" data-play="${poster.id}" aria-label="Play latest ${esc(camera.name)} recording"><img src="${poster.thumbnailUrl}" alt="Latest recording from ${esc(camera.name)}" loading="lazy"><span class="image-shade"></span><span class="recorded-label">LATEST RECORDING</span><span class="image-time">${day(poster.at)} · ${time(poster.at)}</span><span class="image-duration">${duration(poster.duration)}</span></button>` : `<div class="camera-image placeholder${outside(camera) ? '' : ' inside'}"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="10" width="23" height="20" rx="4"/><path d="m28 16 8-4v16l-8-4"/><circle cx="16" cy="20" r="5"/></svg><span>${refreshing || queued ? 'Capturing the first still…' : camera.configured ? 'Refresh still to save this camera’s view' : 'Connect to bring this view home'}</span></div>`}
+      <div class="still-controls"><span>${refreshing ? 'Capturing a new still…' : queued ? 'Waiting to capture…' : still?.at ? `Still saved ${day(still.at)} · ${time(still.at)}` : 'No saved still'}</span><button class="button compact secondary" data-refresh-still="${esc(camera.id)}" aria-label="Refresh still for ${esc(camera.name)}" ${camera.canRefreshStill && !refreshing ? '' : 'disabled'}><span aria-hidden="true">↻</span> ${refreshing ? 'Capturing…' : queued ? 'Queued' : 'Refresh still'}</button></div>${still?.error ? `<p class="still-error" role="status">${esc(still.error)}${still.available ? ' Previous still kept.' : ''}</p>` : ''}
       <div class="camera-info"><div class="camera-title-row"><div><h3>${esc(camera.name)}</h3><p class="camera-location">${esc(camera.location)}</p></div><button class="icon-button" data-settings="${esc(camera.id)}" aria-label="Settings for ${esc(camera.name)}">⋯</button></div>
       <div class="camera-details"><span class="provider-word ${camera.provider}">${providerName(camera.provider)}</span>${camera.battery !== null ? `<span class="battery"><span class="battery-symbol" aria-hidden="true"></span>${camera.battery}%</span>` : ''}<span class="tag ${camera.status === 'ready' ? 'ready' : camera.status}">${labels[camera.status]}</span></div>
       <div class="device-network">${networkRow(camera, 'ipAddress', 'IP address')}${networkRow(camera, 'macAddress', 'MAC address')}</div>
@@ -232,6 +238,14 @@ document.addEventListener('click', async event => {
   const target = event.target.closest('button');
   if (!target) return;
   try {
+    if (target.dataset.refreshStill) {
+      const id = target.dataset.refreshStill; if (stillRequests.has(id)) return;
+      stillRequests.add(id); renderCameras();
+      try { await api(`/api/cameras/${id}/still`, { method: 'POST', data: {} }); notify('Camera still updated.'); }
+      catch (error) { notify(error.message, true); }
+      finally { stillRequests.delete(id); await refresh(); }
+      return;
+    }
     if (target.dataset.copyAddress) {
       try { await navigator.clipboard.writeText(target.dataset.copyAddress); notify('Address copied.'); }
       catch { const value = target.parentElement.querySelector('.address-value'); const selection = window.getSelection(); const range = document.createRange(); range.selectNodeContents(value); selection.removeAllRanges(); selection.addRange(range); notify('Address selected. Copy it with your browser’s Copy command.'); }
@@ -272,6 +286,11 @@ document.addEventListener('click', async event => {
   } catch (error) { notify(error.message, true); if (target.dataset.record) { target.disabled = false; target.textContent = 'Record clip'; } }
 });
 $('#camera-search').addEventListener('input', event => { query = event.target.value; if (state) renderCameras(); });
+$('#refresh-all-stills').addEventListener('click', async event => {
+  event.currentTarget.disabled = true;
+  try { const result = await api('/api/stills/refresh', { method: 'POST', data: {} }); notify(result.queued ? `Refreshing stills from ${result.queued} camera(s).` : 'Connect and enable cameras before capturing stills.'); await refresh(); }
+  catch (error) { notify(error.message, true); renderCameras(); }
+});
 initializeHistory();
 for (const id of ['#nest-form', '#tapo-form']) $(id).addEventListener('input', () => { $(id).dataset.dirty = 'true'; });
 $('#nest-form').addEventListener('submit', async event => {

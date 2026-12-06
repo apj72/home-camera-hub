@@ -12,6 +12,7 @@ import { projectDirectory } from '../config.js';
 import { listenForEvents } from '../ring.js';
 import { NeighbourCache, deviceNetwork } from './device-network.js';
 import { buildHistory, queryHistory } from './history.js';
+import { CameraStills } from './stills.js';
 
 export class HubController {
   constructor(config, runtime = null, options = {}) {
@@ -29,15 +30,20 @@ export class HubController {
     this.tapoRecorder = new Recorder(config, new RtspBackend(id => this.store.secrets.tapo?.[id]));
     this.deviceChecks = new Map();
     this.neighbours = new NeighbourCache();
+    this.stills = new CameraStills(path.join(options.directory || projectDirectory, '.cache', 'stills'), config);
+    this.stillQueue = new Set(); this.stillWorker = null; this.initialStills = new Set(); this.closed = false;
+    this.autoStills = options.autoStills !== false;
   }
   async start() {
     await this.store.load();
     await this.library.scan(true);
+    await this.stills.load();
     if (this.runtime) {
       for (const camera of this.store.config.cameras) if (camera.provider === 'ring' && camera.enabled) this.attachRing(camera);
       if (this.nest.connected) {
-        void this.nest.discover().then(() => this.nest.startEvents()).catch(() => { this.nest.lastError = 'Nest authorization needs checking.'; });
+        void this.nest.discover().then(() => { this.nest.startEvents(); this.seedStills(); }).catch(() => { this.nest.lastError = 'Nest authorization needs checking.'; });
       }
+      this.seedStills();
       for (const camera of this.store.config.cameras.filter(camera => camera.provider === 'tapo' && camera.enabled && this.store.secrets.tapo?.[camera.id])) {
         void this.startTapoEvents(camera).catch(() => {});
       }
@@ -94,6 +100,7 @@ export class HubController {
     await this.store.updateCamera(id, { name: input.name || camera.name, location: input.location || camera.location, enabled: true, providerId: credentials.host });
     this.deviceChecks.set(id, { online: true, streams, checkedAt: new Date().toISOString() });
     if (this.runtime) await this.startTapoEvents(camera).catch(() => {});
+    this.seedStills();
     return { connected: true, streams, onvif: Boolean(this.onvif.connections.get(id)), error: this.deviceChecks.get(id)?.error || null };
   }
   async nestEvent(event, messageId) {
@@ -116,7 +123,44 @@ export class HubController {
     if (input.providerId && current.provider === 'nest' && !this.nest.devices.some(item => item.name === input.providerId)) throw new Error('Choose a Nest camera discovered after authorization.');
     const camera = await this.store.updateCamera(id, input);
     if (camera.provider === 'ring') this.attachRing(camera);
+    this.seedStills();
     return camera;
+  }
+  canCaptureStill(camera) {
+    if (!this.runtime || !camera.enabled || !camera.providerId) return false;
+    if (camera.provider === 'ring') return this.runtime.cameras.some(device => String(device.id) === camera.providerId && !device.isOffline);
+    if (camera.provider === 'nest') return this.nest.connected && this.nest.devices.some(device => device.name === camera.providerId && device.traits?.['sdm.devices.traits.Connectivity']?.status !== 'OFFLINE');
+    return Boolean(this.store.secrets.tapo?.[camera.id]);
+  }
+  seedStills() {
+    if (!this.autoStills || this.closed) return;
+    const cameras = this.store.config.cameras.filter(camera => {
+      const key = `${camera.id}:${camera.providerId}`;
+      if (!this.canCaptureStill(camera) || this.stills.current(camera) || this.initialStills.has(key)) return false;
+      this.initialStills.add(key); return true;
+    });
+    this.queueStills(cameras);
+  }
+  queueStills(cameras = this.store.config.cameras.filter(camera => this.canCaptureStill(camera))) {
+    if (this.closed) return { queued: 0 };
+    for (const camera of cameras) this.stillQueue.add(camera.id);
+    if (!this.stillWorker && this.stillQueue.size) this.stillWorker = (async () => {
+      while (!this.closed && this.stillQueue.size) {
+        const id = this.stillQueue.values().next().value; this.stillQueue.delete(id);
+        try { await this.refreshStill(id); } catch {}
+      }
+    })().finally(() => { this.stillWorker = null; });
+    return { queued: cameras.length };
+  }
+  async refreshStill(id) {
+    const camera = this.store.camera(id);
+    if (!this.canCaptureStill(camera)) throw new Error('Connect and enable this camera before refreshing its still.');
+    if ([...this.live.values()].some(session => session.cameraId === id)) throw new Error('Close this camera’s live view before refreshing its still.');
+    const recorder = camera.provider === 'ring' ? this.runtime.recorder : camera.provider === 'nest' ? this.nestRecorder : this.tapoRecorder;
+    const recordingCamera = { ...camera, id: this.recordingCameraId(camera) };
+    await this.stills.refresh(camera, (file, signal) => recorder.withCamera(recordingCamera.id, reservation =>
+      recorder.backend.record(recordingCamera, file, { ...this.config, durationSeconds: 2 }, AbortSignal.any([signal, reservation]))));
+    return this.stills.status(camera);
   }
   recordingCameraId(camera) { return camera.provider === 'ring' ? camera.providerId : camera.id; }
   async historyItems() {
@@ -138,16 +182,18 @@ export class HubController {
       const check = this.deviceChecks.get(camera.id);
       const nestDevice = this.nest.devices.find(item => item.name === camera.providerId);
       const configured = camera.provider === 'ring' ? Boolean(camera.providerId) : camera.provider === 'nest' ? Boolean(this.nest.connected && camera.providerId) : Boolean(this.store.secrets.tapo?.[camera.id]);
-      const recording = camera.provider === 'ring' ? Boolean(activeRing?.has(camera.providerId)) : (camera.provider === 'nest' ? this.nestRecorder : this.tapoRecorder).active.has(camera.id);
+      const recording = !this.stills.pending.has(camera.id) && (camera.provider === 'ring' ? Boolean(activeRing?.has(camera.providerId)) : (camera.provider === 'nest' ? this.nestRecorder : this.tapoRecorder).active.has(camera.id));
       const online = device ? !device.isOffline : camera.provider === 'nest' && nestDevice ? nestDevice.traits?.['sdm.devices.traits.Connectivity']?.status !== 'OFFLINE' : check?.online ?? null;
       const lastEvent = this.store.events.find(event => event.cameraId === camera.id);
+      const still = { ...this.stills.status(camera), queued: this.stillQueue.has(camera.id) };
       return { ...camera, configured, online, recording, battery: device?.batteryLevel ?? null,
+        still, canRefreshStill: this.canCaptureStill(camera) && !recording && !still.refreshing && !still.queued && ![...this.live.values()].some(session => session.cameraId === camera.id),
         network: deviceNetwork(camera, device, check, this.store.secrets.tapo?.[camera.id], neighbours),
-        status: !configured ? 'setup' : !camera.enabled ? 'paused' : recording ? 'recording' : online === false ? 'offline' : online === true ? 'ready' : 'unverified',
+        status: !configured ? 'setup' : !camera.enabled ? 'paused' : still.refreshing ? 'capturing' : recording ? 'recording' : online === false ? 'offline' : online === true ? 'ready' : 'unverified',
         lastEvent: lastEvent?.at || latest?.at || null,
         latest: latest ? this.library.publicItem(latest) : null,
-        canLive: Boolean(this.runtime && configured && camera.enabled && !recording),
-        canRecord: Boolean(this.runtime && configured && camera.enabled && !recording),
+        canLive: Boolean(this.runtime && configured && camera.enabled && !recording && !still.refreshing),
+        canRecord: Boolean(this.runtime && configured && camera.enabled && !recording && !still.refreshing),
         ptz: camera.provider === 'tapo' && Boolean(this.onvif.connections.get(camera.id)),
         error: check?.error || (camera.provider === 'nest' ? this.nest.lastError : null),
         host: camera.provider === 'tapo' ? this.store.secrets.tapo?.[camera.id]?.host || '' : '',
@@ -155,7 +201,7 @@ export class HubController {
     });
     const fs = await statfs(this.config.outputDirectory);
     const today = new Date().toLocaleDateString('en-GB');
-    return { name: 'Home Camera Hub', version: '0.6.1', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime),
+    return { name: 'Home Camera Hub', version: '0.7.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime),
       cameras, recordings: recordings.slice(0, 500).map(item => this.library.publicItem(item)), events: this.store.events.slice(0, 100),
       storage: { bytes: recordings.reduce((sum, item) => sum + item.bytes, 0), freeBytes: fs.bavail * fs.bsize, retentionDays: this.config.retentionDays, path: this.config.outputDirectory },
       summary: { cameras: cameras.length, configured: cameras.filter(camera => camera.configured).length,
@@ -169,6 +215,7 @@ export class HubController {
     if (!camera.enabled) throw new Error('Enable and connect this camera first.');
     if (camera.provider !== 'tapo' && !camera.providerId) throw new Error('Assign a connected device to this camera first.');
     if (!this.runtime) throw new Error('This is a library preview. Start the main recorder service to use camera controls.');
+    if (this.stills.pending.has(id)) throw new Error('Wait for the still capture to finish.');
     if ([...this.live.values()].some(session => session.cameraId === id)) throw new Error('Close this camera’s live view before starting a local recording.');
     let result;
     if (camera.provider === 'ring') result = await this.runtime.recorder.trigger({ id: camera.providerId, name: camera.name, enabled: true, triggers: ['motion', 'ding'] }, 'manual');
@@ -183,6 +230,7 @@ export class HubController {
   async startLive(id, offerSdp) {
     const camera = this.store.camera(id);
     if (!this.runtime || !camera.enabled) throw new Error('Start the recorder and connect this camera before opening Live View.');
+    if (this.stills.pending.has(id)) throw new Error('Wait for the still capture to finish.');
     if (this.live.size >= 3 || [...this.live.values()].some(session => session.cameraId === id)) throw new Error('Close an existing live view before opening another.');
     const key = randomBytes(18).toString('hex');
     // Reserve synchronously to prevent two simultaneous requests for one camera.
@@ -232,6 +280,8 @@ export class HubController {
     this.live.delete(id); clearTimeout(session.timer); await session.close();
   }
   async close() {
+    this.closed = true; this.stillQueue.clear();
+    await this.stills.close(); await this.stillWorker;
     await Promise.all([...this.live.keys()].map(id => this.stopLive(id)));
     this.extraRing.forEach(subscription => subscription.unsubscribe());
     await this.nest.close();

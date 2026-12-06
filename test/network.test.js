@@ -75,6 +75,12 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   assert.ok(certificate.checkIP(networkAddresses()[0]));
   assert.equal(certificate.subject, 'CN=Home Camera Hub');
   const root = await request(base, '/');
+  const still = { id: 'ring-1', source: 'ring:1', revision: 'a'.repeat(24), at: new Date().toISOString() };
+  await writeFile(app.hub.stills.imagePath(still), Buffer.from([255, 216, 255, 217]));
+  app.hub.stills.images.set(still.id, still);
+  const stillUrl = app.hub.stills.status(app.hub.store.camera('ring-1')).url;
+  assert.equal((await request(base, stillUrl)).status, 401);
+  assert.equal((await request(base, '/api/stills/refresh', { method: 'POST' })).status, 401);
   assert.match(root.body, /Welcome home/);
   assert.doesNotMatch(root.body, /camera-grid/);
   assert.equal((await request(base, '/api/state')).status, 401);
@@ -90,6 +96,11 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   assert.match(login.headers['set-cookie'][0], /HttpOnly; SameSite=Strict;.*Secure/);
   const cookie = login.headers['set-cookie'][0].split(';')[0];
   const headers = { Cookie: cookie };
+  const stillResponse = await request(base, stillUrl, { headers });
+  assert.equal(stillResponse.status, 200); assert.equal(stillResponse.headers['content-type'], 'image/jpeg');
+  assert.equal(stillResponse.headers['cache-control'], 'no-store');
+  assert.equal((await request(base, '/api/cameras/ring-1/still', { method: 'POST', headers })).status, 403);
+  assert.equal((await request(base, '/api/stills/refresh', { method: 'POST', headers })).status, 403);
   const stateResponse = await request(base, '/api/state', { headers });
   assert.equal(stateResponse.status, 200);
   assert.ok(!stateResponse.body.includes(localSettings.accessCode));

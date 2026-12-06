@@ -38,6 +38,17 @@ export class Recorder {
     return slot.promise;
   }
 
+  // Share the existing camera reservation with short preview captures, without
+  // adding a recording, consuming event IDs or changing recording cooldowns.
+  withCamera(id, operation) {
+    if (this.stopped) return Promise.reject(new Error('The recorder is stopping.'));
+    if (this.active.has(id)) return Promise.reject(Object.assign(new Error('Wait for the current capture to finish.'), { status: 409 }));
+    const abort = new AbortController(), slot = { abort, promise: null };
+    this.active.set(id, slot);
+    slot.promise = Promise.resolve().then(() => operation(abort.signal)).finally(() => { this.active.delete(id); });
+    return slot.promise;
+  }
+
   async capture(camera, reason, signal, eventId) {
     const createdAt = new Date(this.now()).toISOString();
     const directory = path.join(this.config.outputDirectory, cameraFolder(camera));

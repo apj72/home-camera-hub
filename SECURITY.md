@@ -12,6 +12,8 @@ The server protects authenticated API/media routes with sessions, Host/Origin va
 
 Recordings and cached thumbnails contain personal video. Treat backup/export paths as private. Screenshots of real camera views and diagnostic logs can reveal deployment details even when they contain no passwords.
 
+Saved overview stills are private camera imagery under `.cache/stills/`. They are excluded from Git and transfer packages, served only after authentication, and marked `no-store`. Manual refresh requires CSRF verification and uses the existing camera credentials on the server. Temporary preview video is removed after frame extraction or a failed capture. Browser polling never wakes cameras. Saved stills remain until replaced or the local still cache is removed; recording retention does not delete them.
+
 ## Reporting a vulnerability
 
 Do not include real tokens, secrets, private addresses, footage or full provider responses in public issues. Use GitHub private vulnerability reporting if enabled for this repository. If it is unavailable, open an issue requesting a private contact channel without disclosing the exploit or sensitive data.

@@ -9,6 +9,7 @@ import { HubController } from '../src/hub/controller.js';
 import { startHub } from '../src/hub/server.js';
 import { run } from '../src/process.js';
 import { networkAddresses } from '../src/hub/network.js';
+import { Recorder } from '../src/recorder.js';
 
 // All cameras, alerts and footage in this suite are synthetic. A disposable
 // Chrome profile and temporary private store keep real accounts out of QA.
@@ -20,8 +21,11 @@ await mkdir(folder, { recursive: true });
 const sample = path.join(root, 'synthetic.mp4');
 await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x283c35:s=640x360:r=15', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '2', '-vf', 'drawgrid=width=80:height=80:thickness=1:color=0xa8d6bd@0.25,drawbox=x=100:y=80:w=320:h=200:color=0x47665a:t=fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', sample]);
 const config = validateConfig({ outputDirectory: recordings, minimumFreeGB: 0, cameras: [{ id: '1', name: 'Entrance' }, { id: '2', name: 'Patio' }] });
-const options = { directory: root, privateDirectory: path.join(root, 'private') };
-const hub = new HubController(config, null, options);
+const options = { directory: root, privateDirectory: path.join(root, 'private'), autoStills: false };
+let failStill = false, stillCaptures = 0;
+const stillBackend = { async record(camera, file) { stillCaptures++; if (failStill) throw new Error('Synthetic camera disconnected'); await copyFile(sample, file); } };
+const runtime = { cameras: [{ id: '1', name: 'Entrance', isOffline: false }, { id: '2', name: 'Patio', isOffline: false }], recorder: new Recorder(config, stillBackend) };
+const hub = new HubController(config, runtime, options);
 await hub.store.load();
 for (const camera of hub.store.config.cameras) {
   if (camera.id === 'ring-1') Object.assign(camera, { location: 'Outside', ipAddress: '192.168.50.10', macAddress: 'AA:BB:CC:DD:EE:02' });
@@ -63,6 +67,24 @@ try {
   await page.goto(base, { waitUntil: 'networkidle' });
   await expect(page.locator('.camera-card')).toHaveCount(7);
   await expect(page.locator('.device-address')).toHaveCount(14);
+  const entrance = page.locator('[data-camera="ring-1"]');
+  await entrance.locator('[data-refresh-still]').click();
+  await expect(entrance.locator('.saved-still img')).toBeVisible();
+  assert.equal(await entrance.locator('.saved-still img').evaluate(img => img.naturalWidth), 640);
+  const savedUrl = await entrance.locator('.saved-still img').getAttribute('src');
+  failStill = true;
+  await entrance.locator('[data-refresh-still]').click();
+  await expect(entrance.locator('.still-error')).toContainText('Previous still kept');
+  assert.equal(await entrance.locator('.saved-still img').getAttribute('src'), savedUrl);
+  failStill = false;
+  await page.locator('#refresh-all-stills').click();
+  await expect(page.locator('.saved-still img')).toHaveCount(2, { timeout: 30000 });
+  await expect(entrance.locator('.still-error')).toHaveCount(0);
+  const captureCount = stillCaptures;
+  await page.evaluate(async () => { await refresh(); await refresh(); });
+  assert.equal(stillCaptures, captureCount, 'Dashboard polling must never wake cameras');
+  await page.locator('#toast').evaluate(element => { element.hidden = true; });
+  await page.screenshot({ path: path.join(output, 'overview-stills-desktop.png') });
   await page.locator('[data-copy-address]').first().click();
   assert.equal(await page.evaluate(() => window.__copiedValue), '192.168.50.10');
   await page.locator('[data-nav="timeline"]').click();
@@ -151,6 +173,13 @@ try {
   await page.waitForFunction(() => document.querySelector('#video-player').videoWidth === 640);
   await page.locator('#close-player').click();
   await page.locator('[data-nav="overview"]').click();
+  await expect(page.locator('.saved-still img')).toHaveCount(2);
+  const mobileStill = await entrance.locator('.saved-still img').getAttribute('src');
+  await entrance.locator('[data-refresh-still]').click();
+  await expect(entrance.locator('.saved-still img')).not.toHaveAttribute('src', mobileStill);
+  await page.locator('#toast').evaluate(element => { element.hidden = true; });
+  await entrance.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(output, 'overview-stills-mobile.png') });
   await page.locator('[data-settings="nest-2"]').first().click();
   await expect(page.locator('#camera-settings-form input[name="macAddress"]')).toBeVisible();
   await page.locator('#close-settings').click();
@@ -172,6 +201,7 @@ try {
     const lanPage = await context.newPage(); lanPage.on('pageerror', error => errors.push(error.message));
     const lanBase = network.urls[0];
     assert.equal((await context.request.get(`${lanBase}/api/history`)).status(), 401);
+    assert.equal((await context.request.get(lanBase + savedUrl)).status(), 401);
     await lanPage.goto(lanBase, { waitUntil: 'networkidle' });
     await expect(lanPage.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/icons/apple-touch-icon.png');
     const manifestResponse = await context.request.get(`${lanBase}/manifest.webmanifest`);
@@ -192,9 +222,10 @@ try {
     await expect(lanPage.locator('#network-login')).toBeVisible();
     assert.equal((await context.request.get(`${lanBase}/api/history`)).status(), 401);
     await lanPage.close();
-    console.log('PASS: one-click Mac trust installer download, iPhone trust setup, standalone app manifest, authenticated HTTPS history/video, private-code protection and logout.');
+    console.log('PASS: Mac/iPhone trust setup and authenticated HTTPS stills, history, video and logout.');
   }
   assert.deepEqual(errors, []);
+  console.log('PASS: per-camera and bulk still capture, image persistence, failed-refresh recovery, no camera wake-ups from polling, desktop/mobile layout and private still access.');
   console.log('PASS: synthetic desktop/mobile horizontal time rail, complete marker coverage, grouped-event picking, zoom/pan/drag, keyboard selection, detail inspection, filters, deep links, download, playback and escaping.');
   console.log(`Synthetic screenshots: ${output}`);
 } finally { await context?.close(); await app.close(); }

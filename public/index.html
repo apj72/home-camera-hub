@@ -38,10 +38,11 @@
       <div id="error-banner" class="banner error" hidden role="alert"></div>
       <div id="preview-banner" class="banner" hidden>Library preview. Recordings are available; start the recorder service to use live camera controls.</div>
       <section id="page-overview" class="page">
-        <div class="page-heading"><div><div class="eyebrow" id="today-label">YOUR HOME</div><h1>Camera overview</h1><p>Every corner of home, together.</p></div><a class="button secondary" href="#connections">Manage cameras</a></div>
+        <div class="page-heading"><div><div class="eyebrow" id="today-label">YOUR HOME</div><h1>Camera overview</h1><p>Every corner of home, together.</p></div><div class="overview-actions"><button id="refresh-all-stills" class="button secondary" disabled>Refresh all stills</button><a class="button secondary" href="#connections">Manage cameras</a></div></div>
         <div id="stats" class="stats" aria-label="Camera summary"></div>
         <div class="section-toolbar"><div><h2>Your cameras <span id="camera-count" class="subtle-count">0</span></h2><div class="segmented" role="group" aria-label="Filter cameras"><button data-area="all" class="selected">All cameras</button><button data-area="outside">Outside</button><button data-area="inside">Inside</button></div></div><label class="search"><span aria-hidden="true">⌕</span><input id="camera-search" type="search" placeholder="Find a camera" aria-label="Find a camera"></label></div>
         <div id="camera-grid" class="camera-grid" aria-live="polite"><div class="loading-panel">Loading your camera library…</div></div>
+        <p class="small muted still-note">Stills are saved on your server Mac. Refreshing briefly opens the camera stream; battery cameras wake only for a requested capture or their initial still. The dashboard does not continually refresh camera images.</p>
         <div class="section-toolbar recent-heading"><h2>Recent recordings</h2><a href="#timeline" class="text-link">Explore history</a></div>
         <div id="recent-recordings" class="recordings-list"></div>
       </section>

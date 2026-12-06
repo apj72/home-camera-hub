@@ -24,6 +24,8 @@ async function fixture() {
     [path.join(target, 'config.json'), '{"outputDirectory":"./recordings","cameras":[{"id":"7","name":"Synthetic","enabled":true}]}\n'],
     [path.join(target, 'hub.config.json'), '{"cameras":[{"id":"fixture","provider":"nest","providerId":"saved-device"}]}\n'],
     [path.join(target, '.cache', 'hub-events.json'), '[{"id":"saved-alert"}]\n'],
+    [path.join(target, '.cache', 'stills', 'ring-7-fixture.jpg'), 'private-saved-still'],
+    [path.join(target, '.cache', 'stills', 'ring-7.json'), '{"id":"ring-7","source":"ring:7"}\n'],
     [path.join(target, 'recordings', 'keep.mp4'), 'precious-video'],
     [path.join(target, 'logs', 'keep.log'), 'old-log'],
     [path.join(target, '.git', 'keep'), 'repository-metadata'],

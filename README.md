@@ -142,6 +142,10 @@ The root private key remains owner-readable in the hub’s private `network` dir
 
 ## Recording behavior
 
+Overview cards show a locally saved still, its capture time and a **Refresh still** button. **Refresh all stills** captures connected, enabled cameras sequentially. On the first startup after an update, each available camera without a saved still gets one initial capture; saved images are reused across restarts. Opening or polling the dashboard does not capture new images. Ring and Nest captures briefly use their existing live-stream adapters; Tapo uses its RTSP stream. Battery cameras may wake for a requested or initial capture.
+
+Stills use an approximately two-second temporary stream capture and a JPEG frame saved under the private `.cache/stills/` directory. The temporary video is deleted and is never added to recordings or timeline events. Stills share the recorder’s per-camera reservation and cannot interrupt an active recording or live view. A failed refresh keeps the previous image and timestamp with an error message. Unassigned, disabled, offline or unavailable cameras retain their placeholder/latest-recording preview until capture is possible. Reassigning a card to a different camera hides the previous camera’s still. Still media and refresh endpoints require the same session and CSRF protections as video. The source ZIP and updater exclude/preserve local stills respectively.
+
 Default settings in `config.example.json` are 30-second clips, a 30-second automatic-recording cooldown and 14-day retention. Manual recording bypasses the automatic cooldown. Recordings start after an alert reaches the server and a live stream connects; there is no pre-event buffer, and short events can be missed. Live streams consume camera battery.
 
 Clips are written beneath `recordings/` with JSON metadata containing timestamps, camera identity, trigger, duration and codecs. Retention deletes completed application-owned clip/metadata pairs; associated thumbnails are removed when clips expire. Event history is stored locally and bounded. It is not an import of the providers' full cloud histories.
