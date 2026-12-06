@@ -20,12 +20,12 @@ async function api(url, { method = 'GET', data } = {}) {
   if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
   return result;
 }
-function currentPage() { const page = location.hash.slice(1).split('?')[0] || 'overview'; return ['overview', 'timeline', 'connections', 'storage', 'network'].includes(page) ? page : 'overview'; }
+function currentPage() { const page = location.hash.slice(1).split('?')[0] || 'overview'; return ['overview', 'timeline', 'connections', 'storage', 'network', 'ai'].includes(page) ? page : 'overview'; }
 function route() {
   const page = currentPage();
   document.querySelectorAll('.page').forEach(section => { section.hidden = section.id !== `page-${page}`; });
   document.querySelectorAll('[data-nav]').forEach(link => link.classList.toggle('active', link.dataset.nav === page));
-  $('#breadcrumb-page').textContent = ({ overview: 'Overview', timeline: 'History', connections: 'Connections', storage: 'Storage', network: 'Network access' })[page];
+  $('#breadcrumb-page').textContent = ({ overview: 'Overview', timeline: 'History', connections: 'Connections', storage: 'Storage', network: 'Network access', ai: 'AI recognition' })[page];
   if (state) { renderTimeline(); renderConnections(); if (page === 'network') void renderNetwork(); }
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -61,6 +61,7 @@ function render() {
   renderTimeline();
   renderConnections();
   renderStorage();
+  renderAI();
   $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${state.network?.enabled ? 'Home network enabled' : 'This Mac only'}`;
   if (currentPage() === 'network') void renderNetwork();
 }
@@ -85,6 +86,7 @@ function renderCameras() {
       <div class="camera-info"><div class="camera-title-row"><div><h3>${esc(camera.name)}</h3><p class="camera-location">${esc(camera.location)}</p></div><button class="icon-button" data-settings="${esc(camera.id)}" aria-label="Settings for ${esc(camera.name)}">⋯</button></div>
       <div class="camera-details"><span class="provider-word ${camera.provider}">${providerName(camera.provider)}</span>${camera.battery !== null ? `<span class="battery"><span class="battery-symbol" aria-hidden="true"></span>${camera.battery}%</span>` : ''}<span class="tag ${camera.status === 'ready' ? 'ready' : camera.status}">${labels[camera.status]}</span></div>
       <div class="device-network">${networkRow(camera, 'ipAddress', 'IP address')}${networkRow(camera, 'macAddress', 'MAC address')}</div>
+      ${aiObservation(camera.ai, true)}
       <div class="camera-actions">${camera.configured ? `<button class="button secondary" data-live="${esc(camera.id)}" ${camera.canLive ? '' : 'disabled'}>Live view</button><button class="button secondary" data-record="${esc(camera.id)}" ${camera.canRecord ? '' : 'disabled'}>${camera.recording ? 'Recording…' : 'Record clip'}</button>` : `<button class="button secondary" data-setup="${esc(camera.id)}">Set up camera</button>`}</div></div></article>`;
   }).join('') || '<div class="loading-panel">No cameras match your search.</div>';
 }
@@ -377,3 +379,38 @@ route();
     setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
   } catch (error) { $('#error-banner').textContent = error.message; $('#error-banner').hidden = false; }
 })();
+
+function aiObservation(observation, compact = false) {
+  if (!observation) return '';
+  if (observation.status !== 'complete' || !observation.result) return `<div class="ai-observation ai-pending"><span class="ai-observation-label">✧ AI recognition</span><p>${observation.status === 'failed' ? 'Analysis could not finish.' : observation.status === 'analysing' ? 'Analysing saved images…' : 'Queued for automatic analysis'}</p></div>`;
+  const result = observation.result;
+  const limitations = [result.uncertainty, ...(result.uncertainObjects || [])].filter(Boolean);
+  return `<div class="ai-observation${compact ? ' compact-observation' : ''}"><div class="ai-observation-label"><span aria-hidden="true">✧</span> AI observation <span>AI-generated</span></div><p class="ai-summary">${esc(result.summary)}</p><div class="ai-tags">${result.objects.map(object => `<span>${esc(object)}</span>`).join('')}</div>${result.conditions.length ? `<p class="small">${result.conditions.map(esc).join(' · ')}</p>` : ''}${limitations.length ? `<details class="ai-uncertainty"><summary>Uncertainty &amp; limitations</summary><p>${limitations.map(esc).join(' · ')}</p></details>` : ''}<div class="ai-source-note">${observation.kind === 'recording' ? `${observation.frameOffsets.length} video samples` : 'Saved still'} · captured ${day(observation.sourceAt)} ${time(observation.sourceAt)}${observation.eventUrl ? ` · <a href="${esc(observation.eventUrl)}">View analysed event</a>` : ''}</div></div>`;
+}
+function renderAI() {
+  const ai = state.ai;
+  if (!ai) return;
+  const canManage = state.network?.canManage;
+  $('#ai-status-label').textContent = !ai.enabled ? 'Paused' : ai.error ? 'Needs attention' : ai.ready ? 'Automatic recognition on' : 'Preparing local AI';
+  $('#ai-status-label').className = `tag ${ai.ready && ai.enabled ? 'ready' : ''}`;
+  const stage = ai.enabled ? (ai.progress?.stage || 'Preparing local AI') : 'Recognition is paused. Saved results and downloaded models are kept.';
+  const total = ai.progress?.total || 0, completed = Math.min(total, ai.progress?.completed || 0);
+  $('#ai-progress').innerHTML = `<strong>${esc(stage)}</strong>${ai.enabled && total ? `<progress max="${total}" value="${completed}" aria-label="AI download progress"></progress><span>${bytes(completed)} of ${bytes(total)} · current file</span>` : ''}${ai.enabled && ai.progress?.detail ? `<span>${esc(ai.progress.detail)}</span>` : ''}`;
+  $('#ai-error').hidden = !ai.error; $('#ai-error').textContent = ai.error || '';
+  $('#ai-enable').hidden = ai.enabled; $('#ai-enable').disabled = !canManage;
+  $('#ai-pause').hidden = !ai.enabled; $('#ai-pause').disabled = !canManage;
+  $('#ai-retry').hidden = !ai.enabled || (!ai.error && !ai.failed); $('#ai-retry').disabled = !canManage;
+  $('#ai-remove').disabled = !canManage;
+  $('#ai-management-note').textContent = canManage ? 'Setup is automatic: the hub downloads, verifies and starts the local runtime and vision model. No terminal commands or developer tools are needed.' : 'To enable, pause or repair AI, open http://localhost:8770 on the server Mac. Observations can be viewed from your other devices.';
+  $('#ai-stats').innerHTML = [['Waiting', ai.queued], ['Analysing', ai.analysing], ['Completed', ai.completed], ['Needs retry', ai.failed]].map(([label, count]) => `<div class="stat"><div class="stat-label">${label}</div><strong class="stat-value">${count}</strong></div>`).join('');
+  $('#ai-results').innerHTML = ai.recent.length ? ai.recent.map(item => `<article class="ai-result"><div class="ai-result-heading"><h3>${esc(state.cameras.find(camera => camera.id === item.cameraId)?.name || 'Camera')}</h3><span class="tag">${esc(item.status)}</span></div>${aiObservation(item)}</article>`).join('') : empty('Your observations will appear here', ai.enabled ? 'New recordings and saved stills enter the queue automatically. Camera viewing and recording take priority.' : 'Enable recognition once, then the hub analyses new camera moments automatically.');
+}
+for (const [id, action] of [['ai-enable', 'enable'], ['ai-pause', 'disable'], ['ai-retry', 'retry'], ['ai-remove', 'remove']]) {
+  document.getElementById(id).addEventListener('click', async event => {
+    if (action === 'remove' && !confirm('Remove the downloaded AI runtime and model? Camera connections, recordings and saved observations will be kept. Enabling AI again will download its files again.')) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { await api(`/api/ai/${action}`, { method: 'POST' }); await refresh(); }
+    catch (error) { notify(error.message, true); button.disabled = false; }
+  });
+}

@@ -1,0 +1,10 @@
+{
+  "version": "0.40.21",
+  "url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-darwin.tgz",
+  "sha256": "f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac",
+  "bytes": 191122583,
+  "model": "qwen3-vl:4b-instruct",
+  "modelDigest": "sha256:84f7ed8042fa7cdbd902f7dcb7d0370e032095047cc3244179f263b77b5bc318",
+  "modelBytes": 3337225445,
+  "minimumMacOS": 14
+}

@@ -13,6 +13,7 @@ import { listenForEvents } from '../ring.js';
 import { NeighbourCache, deviceNetwork } from './device-network.js';
 import { buildHistory, queryHistory } from './history.js';
 import { CameraStills } from './stills.js';
+import { CameraAi } from './ai.js';
 
 export class HubController {
   constructor(config, runtime = null, options = {}) {
@@ -33,11 +34,17 @@ export class HubController {
     this.stills = new CameraStills(path.join(options.directory || stateDirectory, '.cache', 'stills'), config);
     this.stillQueue = new Set(); this.stillWorker = null; this.initialStills = new Set(); this.closed = false;
     this.autoStills = options.autoStills !== false;
+    this.ai = new CameraAi(path.join(options.directory || stateDirectory, 'ai'), {
+      sources: () => this.aiSources(), resolve: job => this.aiSource(job), ffmpeg: config.ffmpegPath,
+      busy: () => Boolean(this.runtime?.recorder.active.size || this.nestRecorder.active.size || this.tapoRecorder.active.size || this.live.size),
+      ...options.aiOptions,
+    });
   }
   async start() {
     await this.store.load();
     await this.library.scan(true);
     await this.stills.load();
+    await this.ai.start();
     if (this.runtime) {
       for (const camera of this.store.config.cameras) if (camera.provider === 'ring' && camera.enabled) this.attachRing(camera);
       if (this.nest.connected) {
@@ -70,6 +77,7 @@ export class HubController {
       await this.store.event(camera.id, reason, sourceId ? { sourceId } : {});
     }
     else if (result.status === 'failed') await this.store.event(camera.id, 'error', { message: 'Recording failed. Check camera connectivity.' });
+    else if (result.status === 'complete') await this.recordingFinished();
   }
   async startTapoEvents(camera) {
     try {
@@ -79,6 +87,7 @@ export class HubController {
         await this.store.event(camera.id, type, { sourceId });
         const result = await this.tapoRecorder.trigger({ ...this.store.camera(camera.id), triggers: ['motion'] }, 'motion', sourceId);
         if (result.status === 'failed') await this.store.event(camera.id, 'error', { message: 'Recording failed. Check camera connectivity.' });
+        if (result.status === 'complete') await this.recordingFinished();
       });
       this.deviceChecks.set(camera.id, { online: true, checkedAt: new Date().toISOString(), ...result });
       return result;
@@ -114,6 +123,7 @@ export class HubController {
     await this.store.event(camera.id, type, { sourceId: messageId });
     void this.nestRecorder.trigger({ ...camera, triggers: ['motion'] }, 'motion', messageId).then(async result => {
       if (result.status === 'failed') await this.store.event(camera.id, 'error', { message: 'Recording failed. Check camera connectivity.' });
+      if (result.status === 'complete') await this.recordingFinished();
     }).catch(() => {});
   }
   async updateCamera(id, input) {
@@ -160,11 +170,40 @@ export class HubController {
     const recordingCamera = { ...camera, id: this.recordingCameraId(camera) };
     await this.stills.refresh(camera, (file, signal) => recorder.withCamera(recordingCamera.id, reservation =>
       recorder.backend.record(recordingCamera, file, { ...this.config, durationSeconds: 2 }, AbortSignal.any([signal, reservation]))));
+    void this.ai.tick();
     return this.stills.status(camera);
+  }
+  async recordingFinished() { await this.library.scan(true); void this.ai.tick(); }
+  async aiSources() {
+    const result = [];
+    for (const item of await this.library.scan()) {
+      const camera = this.store.config.cameras.find(camera => this.recordingCameraId(camera) === item.cameraId);
+      if (camera) result.push({ kind: 'recording', sourceId: item.id, cameraId: camera.id, binding: `${camera.provider}:${camera.providerId || camera.id}`, at: item.at });
+    }
+    for (const camera of this.store.config.cameras) {
+      const still = this.stills.current(camera);
+      if (still) result.push({ kind: 'still', sourceId: still.revision, cameraId: camera.id, binding: `${camera.provider}:${camera.providerId || camera.id}`, at: still.at });
+    }
+    return result;
+  }
+  async aiSource(job) {
+    const camera = this.store.config.cameras.find(camera => camera.id === job.cameraId);
+    if (!camera || `${camera.provider}:${camera.providerId || camera.id}` !== job.binding) return null;
+    if (job.kind === 'still') {
+      const still = this.stills.current(camera);
+      if (still?.revision !== job.sourceId) return null;
+      return { kind: 'still', camera, file: this.stills.file(camera, job.sourceId) };
+    }
+    try {
+      const item = await this.library.get(job.sourceId);
+      if (item.cameraId !== this.recordingCameraId(camera)) return null;
+      return { kind: 'recording', camera, file: item.file, duration: item.duration };
+    } catch (error) { if (error.status === 404 || error.code === 'ENOENT') return null; throw error; }
   }
   recordingCameraId(camera) { return camera.provider === 'ring' ? camera.providerId : camera.id; }
   async historyItems() {
-    return buildHistory({ cameras: this.store.config.cameras, recordings: await this.library.scan(), events: this.store.events });
+    return buildHistory({ cameras: this.store.config.cameras, recordings: await this.library.scan(), events: this.store.events })
+      .map(item => ({ ...item, ai: item.recording ? this.ai.forRecording(item.recording.id) : null }));
   }
   async history(query) { return queryHistory(await this.historyItems(), query); }
   async historyItem(id) {
@@ -172,7 +211,7 @@ export class HubController {
     if (!item) throw Object.assign(new Error('History event is no longer available.'), { status: 404 });
     return item;
   }
-  info() { return { name: 'Home Camera Hub', version: '0.9.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime) }; }
+  info() { return { name: 'Home Camera Hub', version: '0.10.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime) }; }
   async state() {
     const recordings = (await this.library.scan()).sort((a, b) => b.at.localeCompare(a.at));
     const neighbours = this.runtime ? await this.neighbours.read() : [];
@@ -188,7 +227,7 @@ export class HubController {
       const lastEvent = this.store.events.find(event => event.cameraId === camera.id);
       const still = { ...this.stills.status(camera), queued: this.stillQueue.has(camera.id) };
       return { ...camera, configured, online, recording, battery: device?.batteryLevel ?? null,
-        still, canRefreshStill: this.canCaptureStill(camera) && !recording && !still.refreshing && !still.queued && ![...this.live.values()].some(session => session.cameraId === camera.id),
+        still, ai: this.ai.forCamera(camera), canRefreshStill: this.canCaptureStill(camera) && !recording && !still.refreshing && !still.queued && ![...this.live.values()].some(session => session.cameraId === camera.id),
         network: deviceNetwork(camera, device, check, this.store.secrets.tapo?.[camera.id], neighbours),
         status: !configured ? 'setup' : !camera.enabled ? 'paused' : still.refreshing ? 'capturing' : recording ? 'recording' : online === false ? 'offline' : online === true ? 'ready' : 'unverified',
         lastEvent: lastEvent?.at || latest?.at || null,
@@ -209,6 +248,7 @@ export class HubController {
         today: recordings.filter(item => new Date(item.at).toLocaleDateString('en-GB') === today).length, clips: recordings.length,
         history: buildHistory({ cameras: this.store.config.cameras, recordings, events: this.store.events }).length },
       nest: this.nest.publicStatus(), ringDevices: this.runtime?.cameras.map(item => ({ id: String(item.id), name: item.name, model: item.model })) || [],
+      ai: this.ai.status(),
     };
   }
   async record(id) {
@@ -225,7 +265,7 @@ export class HubController {
       if (result.status === 'failed') await this.store.event(camera.id, 'error', { message: 'Recording failed. Check camera connectivity.' });
       throw new Error(result.error || 'This camera is already recording.');
     }
-    await this.library.scan(true);
+    await this.recordingFinished();
     return { status: result.status, duration: result.durationSeconds };
   }
   async startLive(id, offerSdp) {
@@ -282,6 +322,7 @@ export class HubController {
   }
   async close() {
     this.closed = true; this.stillQueue.clear();
+    await this.ai.close();
     await this.stills.close(); await this.stillWorker;
     await Promise.all([...this.live.keys()].map(id => this.stopLive(id)));
     this.extraRing.forEach(subscription => subscription.unsubscribe());

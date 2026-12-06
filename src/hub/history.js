@@ -68,7 +68,7 @@ export function queryHistory(items, query = {}, now = Date.now()) {
     return (!camera || item.cameraId === camera) && (!type || item.type === type || item.notifications.some(notice => notice.type === type)) &&
       (from === null || at >= from) && (to === null || at < to) &&
       (availability === 'all' || (availability === 'video' && item.recording) || (availability === 'alerts' && item.notifications.length) || (availability === 'issues' && item.kind === 'issue')) &&
-      (!search || `${item.cameraName} ${item.location} ${item.provider} ${item.type} ${item.message}`.toLowerCase().includes(search));
+      (!search || `${item.cameraName} ${item.location} ${item.provider} ${item.type} ${item.message} ${item.ai?.result?.summary || ''} ${(item.ai?.result?.objects || []).join(' ')} ${(item.ai?.result?.conditions || []).join(' ')}`.toLowerCase().includes(search));
   });
   const chartFrom = from ?? (matches.length ? matches.reduce((earliest, item) => Math.min(earliest, Date.parse(item.at)), Infinity) : now - 86400000);
   const chartTo = Math.max(to ?? now, chartFrom + 1);

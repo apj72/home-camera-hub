@@ -30,9 +30,18 @@ export async function buildRuntime() {
   }
   const output = path.join(project, '.cache/mac-runtime'); await rm(output, { recursive: true, force: true });
   for (const directory of ['bin', 'licenses', 'sources']) await mkdir(path.join(output, directory), { recursive: true });
-  const nodeFolder = path.join(build, `node-v${sources.node.version}-darwin-arm64`);
-  await copyFile(path.join(nodeFolder, 'bin/node'), path.join(output, 'bin/node'));
-  await copyFile(path.join(nodeFolder, 'LICENSE'), path.join(output, 'licenses/Node-LICENSE.txt'));
+  const nodeRelease = `node-v${sources.node.version}-darwin-arm64`;
+  const nodeArchive = path.join(assets, path.basename(new URL(sources.node.url).pathname));
+  const nodeStage = await mkdtemp('/private/tmp/home-camera-hub-node.');
+  try {
+    await exec('/usr/bin/tar', ['-xf', nodeArchive, '-C', nodeStage, `${nodeRelease}/bin/node`, `${nodeRelease}/LICENSE`]);
+    const binary = path.join(output, 'bin/node');
+    await copyFile(path.join(nodeStage, nodeRelease, 'bin/node'), binary);
+    await copyFile(path.join(nodeStage, nodeRelease, 'LICENSE'), path.join(output, 'licenses/Node-LICENSE.txt'));
+    // Validate the pinned archive above and sign the distributed copy on this host.
+    // This also works when local macOS rejects the upstream signature.
+    await exec('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', 'local.home-camera-hub.node', binary]);
+  } finally { await rm(nodeStage, { recursive: true, force: true }); }
   for (const tool of ['ffmpeg', 'ffprobe']) {
     const target = path.join(output, 'bin', tool); await copyFile(path.join(media, 'bin', tool), target); await chmod(target, 0o755);
     await exec('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', `local.home-camera-hub.${tool}`, target]);

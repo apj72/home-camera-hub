@@ -84,7 +84,7 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
       }
       if (url.pathname === '/api/version' && req.method === 'GET') { json(res, { version: hub.info().version }); return; }
       if (url.pathname === '/api/state' && req.method === 'GET') {
-        const info = hub.info(), allowed = new Set([...Object.keys(info), 'cameras', 'recordings', 'events', 'storage', 'summary', 'nest', 'ringDevices', 'network']);
+        const info = hub.info(), allowed = new Set([...Object.keys(info), 'cameras', 'recordings', 'events', 'storage', 'summary', 'nest', 'ringDevices', 'network', 'ai']);
         const parameters = url.searchParams.getAll('fields');
         const fields = parameters.length ? [...new Set(parameters[0].split(',').map(field => field.trim()))] : null;
         if (parameters.length > 1 || (fields && fields.some(field => !allowed.has(field)))) {
@@ -94,6 +94,13 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
         json(res, fields ? Object.fromEntries(fields.map(field => [field, value[field]])) : value); return;
       }
       if (url.pathname === '/api/history' && req.method === 'GET') { json(res, await hub.history(Object.fromEntries(url.searchParams))); return; }
+      if (url.pathname === '/api/ai' && req.method === 'GET') { json(res, { ...hub.ai.status(), canManage: local }); return; }
+      if (url.pathname.startsWith('/api/ai/') && req.method === 'POST') {
+        if (!local) { json(res, { error: 'Set up local AI on the server Mac using localhost.' }, 403); return; }
+        const actions = new Map([['enable', 'enable'], ['disable', 'disable'], ['retry', 'retry'], ['remove', 'removeDownloads']]);
+        const action = actions.get(url.pathname.slice('/api/ai/'.length));
+        if (action) { json(res, await hub.ai.manage(action), ['enable', 'retry'].includes(action) ? 202 : 200); return; }
+      }
       if (url.pathname === '/api/stills/refresh' && req.method === 'POST') { json(res, hub.queueStills(), 202); return; }
       if (/^\/api\/history\/[a-zA-Z0-9-]{1,100}$/.test(url.pathname) && req.method === 'GET') { json(res, await hub.historyItem(url.pathname.split('/').at(-1))); return; }
       if (url.pathname.startsWith('/api/network')) {

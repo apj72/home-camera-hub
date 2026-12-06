@@ -146,6 +146,14 @@ Default settings in `config.example.json` are 30-second clips, a 30-second autom
 
 Clips are written beneath `recordings/` with JSON metadata containing timestamps, camera identity, trigger, duration and codecs. Retention deletes completed application-owned clip/metadata pairs; associated thumbnails are removed when clips expire. Event history is stored locally and bounded. It is not an import of the providers' full cloud histories.
 
+## Automatic local AI recognition
+
+On the server Mac, open **http://localhost:8770/#ai** and choose **Enable automatic recognition**. The hub installs the verified Ollama runtime and Qwen3-VL 4B model inside its private data folder. Setup needs internet access, about 3.5 GB of downloads and at least 6 GB of free disk space. AI requires Apple Silicon and [macOS 14 or newer](https://docs.ollama.com/macos). The standard installer still supports macOS 13.5.
+
+Once enabled, the hub analyses saved stills and samples new recordings in the background. It shows observations on camera cards, in the selected timeline event and on the AI page. Search history for terms such as `person`, `vehicle` or `parcel`. It works with saved video from Ring, Nest and Tapo, including manual clips. The model runs locally and camera frames stay on the Mac. The hub prioritizes recording and live view, and uses existing footage so recognition does not wake battery cameras.
+
+Recordings from before the first enablement are excluded. Alerts without saved footage remain visible in History. AI descriptions are observations from samples, and can miss objects or mislabel them. Use the linked video to check a result. **Pause recognition** stops the local AI process. **Remove AI downloads** frees the model and runtime storage while keeping observations whose source still exists. The iMac keeps AI settings and downloads across hub updates.
+
 ## History dashboard
 
 Open **History** in the sidebar, or visit **http://localhost:8770/#timeline** on the server Mac. From another machine use the authenticated HTTPS server address followed by `/#timeline`.

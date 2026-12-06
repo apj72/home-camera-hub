@@ -1,6 +1,6 @@
 # Future design: local AI camera analysis
 
-Status: proposal, not implemented. Model recommendations researched on 6 December 2026; verify availability and compatibility before implementation.
+Status: v0.10.0 implements automatic background analysis of saved stills and new recordings with Qwen3-VL 4B. The AI recognition page manages the optional runtime and model download. This document retains the original proposal and ideas for later work, including questions about specific images and continuous detection.
 
 ## Objective
 
