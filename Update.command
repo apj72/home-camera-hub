@@ -12,7 +12,7 @@ if [ -z "$node_bin" ]; then
   echo 'Homebrew Node 24 is required: brew install node@24'
   result=1
 else
-  "$node_bin" scripts/update.mjs "$@"
+  "$node_bin" scripts/install.mjs "$@"
   result=$?
 fi
 if [ -t 0 ]; then read -r -p 'Press Return to close.'; fi

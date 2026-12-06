@@ -50,6 +50,12 @@ index[0-9]*.ts
 hub-url.txt
 root-fingerprint.txt
 Camera Hub Mac Setup/
+credentials-store.json
+installation.json
+migration-info.json
+original-config.json
+HomeCameraHubCredentials
+helper.sha256
 *.webp
 *.zip
 *.partial.*

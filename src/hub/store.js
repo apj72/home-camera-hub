@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { projectDirectory, stateDirectory, writePrivateJson } from '../config.js';
+import { stateDirectory, writePrivateJson } from '../config.js';
 import { localIp, macAddress } from './device-network.js';
+import { credentials } from '../credentials.js';
 
 export function defaultInventory(ringConfig) {
   return [
@@ -16,7 +17,7 @@ export function defaultInventory(ringConfig) {
 }
 
 export class HubStore {
-  constructor(ringConfig, { directory = projectDirectory, privateDirectory = stateDirectory } = {}) {
+  constructor(ringConfig, { directory = stateDirectory, privateDirectory = stateDirectory, credentialStore = credentials(privateDirectory) } = {}) {
     this.configPath = path.join(directory, 'hub.config.json');
     this.secretPath = path.join(privateDirectory, 'hub-secrets.json');
     this.eventPath = path.join(directory, '.cache', 'hub-events.json');
@@ -24,12 +25,14 @@ export class HubStore {
     this.secrets = { tapo: {}, nest: {} };
     this.events = [];
     this.pending = Promise.resolve();
+    this.credentialStore = credentialStore;
   }
   async load() {
-    for (const [file, key] of [[this.configPath, 'config'], [this.secretPath, 'secrets'], [this.eventPath, 'events']]) {
+    for (const [file, key] of [[this.configPath, 'config'], [this.eventPath, 'events']]) {
       try { this[key] = JSON.parse(await readFile(file, 'utf8')); }
       catch (error) { if (error.code !== 'ENOENT') throw new Error(`Cannot read ${path.basename(file)}. Restore its valid JSON before starting.`); }
     }
+    this.secrets = await this.credentialStore.read('hub') || { tapo: {}, nest: {} };
     if (!Array.isArray(this.config.cameras) || !Array.isArray(this.events)) throw new Error('Invalid camera hub configuration.');
     const ids = new Set();
     for (const camera of this.config.cameras) {
@@ -41,7 +44,7 @@ export class HubStore {
   persist(kind = 'config') {
     const target = kind === 'secrets' ? this.secretPath : kind === 'events' ? this.eventPath : this.configPath;
     const value = JSON.parse(JSON.stringify(this[kind]));
-    const operation = this.pending.then(() => writePrivateJson(target, value));
+    const operation = this.pending.then(() => kind === 'secrets' ? this.credentialStore.write('hub', value) : writePrivateJson(target, value));
     this.pending = operation.catch(() => {});
     return operation;
   }

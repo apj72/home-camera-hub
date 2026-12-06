@@ -8,7 +8,7 @@ import { NestBackend } from './nest-recording.js';
 import { RtspBackend, HlsSessions, testRtsp, validateTapo } from './rtsp.js';
 import { TapoOnvif } from './onvif.js';
 import { Recorder } from '../recorder.js';
-import { projectDirectory } from '../config.js';
+import { stateDirectory } from '../config.js';
 import { listenForEvents } from '../ring.js';
 import { NeighbourCache, deviceNetwork } from './device-network.js';
 import { buildHistory, queryHistory } from './history.js';
@@ -19,8 +19,8 @@ export class HubController {
     this.config = config;
     this.runtime = runtime;
     this.store = new HubStore(config, options);
-    this.library = new MediaLibrary(config.outputDirectory, path.join(options.directory || projectDirectory, '.cache', 'thumbnails'), config.ffmpegPath);
-    this.hls = new HlsSessions(path.join(options.directory || projectDirectory, '.cache', 'streams'), config.ffmpegPath);
+    this.library = new MediaLibrary(config.outputDirectory, path.join(options.directory || stateDirectory, '.cache', 'thumbnails'), config.ffmpegPath);
+    this.hls = new HlsSessions(path.join(options.directory || stateDirectory, '.cache', 'streams'), config.ffmpegPath);
     this.onvif = new TapoOnvif();
     this.live = new Map();
     this.extraRing = new Map();
@@ -30,7 +30,7 @@ export class HubController {
     this.tapoRecorder = new Recorder(config, new RtspBackend(id => this.store.secrets.tapo?.[id]));
     this.deviceChecks = new Map();
     this.neighbours = new NeighbourCache();
-    this.stills = new CameraStills(path.join(options.directory || projectDirectory, '.cache', 'stills'), config);
+    this.stills = new CameraStills(path.join(options.directory || stateDirectory, '.cache', 'stills'), config);
     this.stillQueue = new Set(); this.stillWorker = null; this.initialStills = new Set(); this.closed = false;
     this.autoStills = options.autoStills !== false;
   }
@@ -172,7 +172,7 @@ export class HubController {
     if (!item) throw Object.assign(new Error('History event is no longer available.'), { status: 404 });
     return item;
   }
-  info() { return { name: 'Home Camera Hub', version: '0.7.1', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime) }; }
+  info() { return { name: 'Home Camera Hub', version: '0.8.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime) }; }
   async state() {
     const recordings = (await this.library.scan()).sort((a, b) => b.at.localeCompare(a.at));
     const neighbours = this.runtime ? await this.neighbours.read() : [];

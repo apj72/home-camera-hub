@@ -2,11 +2,13 @@ import { readFile, mkdir, writeFile, rename, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { credentials } from './credentials.js';
 
 export const projectDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const configPath = path.join(projectDirectory, 'config.json');
-export const stateDirectory = process.env.RING_RECORDER_STATE_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'Ring Local Recorder');
+export const stateDirectory = process.env.RING_RECORDER_STATE_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'Home Camera Hub');
+export const configPath = path.join(stateDirectory, 'config.json');
 export const authPath = path.join(stateDirectory, 'auth.json');
+export const credentialStore = credentials(stateDirectory);
 
 export async function writePrivateJson(file, value) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -47,12 +49,13 @@ export async function loadConfig() {
   let raw;
   try { raw = await readFile(configPath, 'utf8'); }
   catch (error) { if (error.code === 'ENOENT') throw new Error('Run npm run setup first.'); throw error; }
-  return validateConfig(JSON.parse(raw));
+  return validateConfig(JSON.parse(raw), stateDirectory);
 }
 
 export async function initializeConfig() {
   try { await readFile(configPath); return false; }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
+  await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
   await writeFile(configPath, await readFile(path.join(projectDirectory, 'config.example.json')), { flag: 'wx', mode: 0o600 });
   return true;
 }

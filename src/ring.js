@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { RingApi, PushNotificationAction } from 'ring-client-api';
 import { RingRestClient } from 'ring-client-api/rest-client';
 import { requestInput, requestHiddenInput } from './prompt.js';
-import { authPath, writePrivateJson } from './config.js';
+import { credentialStore } from './config.js';
 import { waitForPlayable } from './recorder.js';
 
 export async function login() {
@@ -25,16 +24,15 @@ export async function login() {
       }
     }
     if (!auth?.refresh_token) throw new Error('Ring verification did not complete. Run npm run login again.');
-    await writePrivateJson(authPath, { refreshToken: auth.refresh_token, systemId });
+    await credentialStore.write('ring', { refreshToken: auth.refresh_token, systemId });
     console.log('Signed in. The token is saved privately outside the project; your password is not saved.');
   } finally { client.clearTimeouts(); }
 }
 
 export async function connect(config) {
   let auth;
-  try { auth = JSON.parse(await readFile(authPath, 'utf8')); }
-  catch { throw new Error('No usable Ring login. Run npm run login in your Terminal first.'); }
-  if (!auth.refreshToken || !auth.systemId) throw new Error('Invalid saved login. Run npm run login again.');
+  auth = await credentialStore.read('ring');
+  if (!auth?.refreshToken || !auth?.systemId) throw new Error('No usable Ring login. Run npm run login in your Terminal first.');
   const api = new RingApi({
     refreshToken: auth.refreshToken, systemId: auth.systemId,
     controlCenterDisplayName: 'Ring Local Recorder',
@@ -47,8 +45,8 @@ export async function connect(config) {
     // Serialize token rotation; never print credentials or complete API errors.
     auth.refreshToken = newRefreshToken;
     const snapshot = { refreshToken: newRefreshToken, systemId: auth.systemId };
-    pendingSave = pendingSave.then(() => writePrivateJson(authPath, snapshot)).catch(() => {
-      saveFailure = new Error('Cannot save the renewed Ring login. Check the private state directory permissions.');
+    pendingSave = pendingSave.then(() => credentialStore.write('ring', snapshot)).catch(() => {
+      saveFailure = new Error('Cannot save the renewed Ring login. Unlock the login Keychain and check the private data folder permissions.');
       console.error(saveFailure.message);
     });
   });

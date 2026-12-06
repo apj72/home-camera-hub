@@ -44,6 +44,7 @@ function render() {
   $('#sign-out').hidden = !state.network?.remote;
   $('#today-label').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase();
   $('#nav-count').textContent = state.summary.history ?? state.summary.clips;
+  $('#app-version').textContent = `Home Camera Hub · v${state.version}`;
   $('#camera-count').textContent = state.cameras.length;
   const statData = [
     ['Cameras connected', `${state.summary.configured}<small>/ ${state.summary.cameras}</small>`, `${state.summary.cameras - state.summary.configured} waiting for setup`, '▦'],

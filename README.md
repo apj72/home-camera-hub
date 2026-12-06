@@ -16,6 +16,7 @@ The dashboard runs on your Mac. Recorded footage stays on your chosen local disk
 - Local video playback, downloads and configurable retention.
 - Optional authenticated HTTPS access from other devices on your private network.
 - A macOS login service that keeps the server awake while allowing its display to sleep.
+- A consistent application folder, private persistent data outside the code, and Ring/Nest/Tapo connection credentials in the macOS login Keychain.
 
 Provider support depends on the camera model, account permissions, firmware and available streams. Ring uses an unofficial client; Nest uses Google's Device Access API. Verify live video and actual event recordings on your hardware before relying on coverage.
 
@@ -23,6 +24,7 @@ Provider support depends on the camera model, account permissions, firmware and 
 
 - An Apple Silicon Mac, logged in and connected to your network. Current Homebrew supports macOS 15 or newer.
 - [Homebrew](https://brew.sh/), Node.js **24** (or 22.19+) and FFmpeg/FFprobe.
+- Apple Command Line Tools (`xcode-select --install`) to compile the small signed Keychain helper; Homebrew installations normally already have these tools.
 - Ring credentials and two-factor verification for Ring cameras.
 - A dedicated Tapo **Camera Account** for RTSP/ONVIF cameras.
 - Google Cloud/Device Access configuration for Nest cameras.
@@ -31,30 +33,27 @@ The main recorder currently requires at least one enabled Ring camera to start. 
 
 ## Install
 
-Install Homebrew first, following its shell setup instructions, then run:
+For an existing server, extract the latest transfer ZIP **separately**, for example in Downloads, and double-click **Install.command**. **Update.command** uses the same installer. It detects the old `~/git-repos/ring-local-recorder` installation and migrates it to `~/git-repos/home-camera-hub`, preserving camera connections and data. Do not rename, delete or manually replace your existing installation first.
+
+The installer prints the release source/version, detected installation, new destination and currently running dashboard version. It stages production dependencies and builds the Keychain helper before stopping the old recorder. Approve macOS Keychain access if requested. Success is reported only after the new service answers with the expected version.
+
+For a new server, install Homebrew and its shell setup first, then:
 
 ```sh
 brew install node@24 ffmpeg
-export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:$PATH"
-mkdir -p ~/git-repos
-cd ~/git-repos
-git clone https://github.com/apj72/home-camera-hub.git
-cd home-camera-hub
-npm ci --ignore-scripts
-npm run setup
-npm run login
-npm run cameras -- --save
 ```
 
-Enter your Ring password and verification code in your own Terminal. The password is not saved. Camera discovery enables newly found doorbells and leaves other camera types disabled; review your local `config.json`.
-
-Before starting, check that the default ports are available on this Mac. If you maintain a local port registry, check and reserve them there first.
+Extract the transfer ZIP and run **Install.command**. It installs application files at `~/git-repos/home-camera-hub` and persistent data outside that folder. Then use Terminal in the installed application folder:
 
 ```sh
+npm run login
+npm run cameras -- --save
 npm run service -- install
 ```
 
-Open **http://localhost:8770** on the server Mac. Installation and startup do not open your default browser. Alternatively, `Install.command` and `Login.command` provide Terminal-based setup, and `Start.command` runs the recorder in the foreground.
+Enter your Ring password and verification code in your own Terminal. The password is not saved. Connection tokens are stored in the login Keychain. Camera discovery enables newly found doorbells and leaves other types disabled; assign/enable them in Connections as appropriate.
+
+Open **http://localhost:8770** on the server Mac. Its footer shows the running version. Before starting, check that the default ports are available on this Mac; use your local port registry if you maintain one. Installation does not open a browser.
 
 ## Connect cameras
 
@@ -179,46 +178,46 @@ Deployment files are deliberately excluded from Git and transfer packages:
 - Provider tokens, OAuth secrets, camera passwords, LAN access codes and TLS keys/certificates.
 - Generated archives, dependencies and macOS service files.
 
-Private provider state defaults to `~/Library/Application Support/Ring Local Recorder/` with owner-only permissions. The historical directory name and recording marker remain for compatibility. `RING_RECORDER_STATE_DIR` can choose another private directory. This public repository contains no deployment credentials, real camera IDs, network inventory or personal footage. See [SECURITY.md](SECURITY.md).
+The active storage layout is:
 
-## Updating an existing installation
+| Content | Location |
+| --- | --- |
+| Application code | `~/git-repos/home-camera-hub` |
+| Camera settings, assignments, event history, stills, logs and TLS files | `~/Library/Application Support/Home Camera Hub/` |
+| Recordings originally inside the old app folder | `~/Library/Application Support/Home Camera Hub/recordings/` |
+| Ring token, Google OAuth tokens/client secret, Tapo credentials and LAN access code | Login Keychain, **Home Camera Hub connections** |
+| Migration/recovery backups | `~/Library/Application Support/Home Camera Hub/Backups/` |
 
-### Update from a transfer ZIP
+External/custom recording paths are retained. TLS private keys remain owner-readable files in the private `network` directory. The historical recording metadata marker remains for compatibility. `RING_RECORDER_STATE_DIR` can select another runtime data directory for advanced configurations. Tests use isolated file storage; production setup enables Keychain storage explicitly.
 
-Download/extract the current transfer ZIP **separately** from your installed folder and double-click **Update.command** in the extracted `home-camera-hub` folder. It updates the existing installation at `~/git-repos/ring-local-recorder` automatically, using the current macOS account's home directory. Node 24/22.19+ and the existing FFmpeg installation must already be available. The updater needs internet access to prepare the locked production dependencies.
+The Keychain entry is local to the macOS account and is accessed only through a private, signed helper. Credentials sent to/from the Keychain helper travel over stdin/stdout pipes, never its process arguments or shell commands. Ring and hub credential writes are serialized to preserve independently rotating tokens. If Keychain access is denied or the entry disappears, the app reports an error; it does not silently create empty credentials or ask you to overwrite them. A new app installation can reuse an existing Keychain entry and Application Support settings without new camera authorization. Those locations must still exist; the source ZIP contains neither.
 
-The updater:
+## Updating or migrating an existing installation
 
-1. Validates the package/destination and prepares dependencies while the current recorder keeps running.
-2. Backs up the previous application and dependencies to `~/Library/Application Support/Home Camera Hub/Backups/` with private permissions.
-3. Uses the installed version to stop/remove its existing login service, including older service labels, and waits for the recorder to exit.
-4. Takes private snapshots of settings, events, sign-in files and TLS material. Footage stays in its original location and is not duplicated into the backup.
-5. Replaces only an explicit list of application files and `node_modules`. It preserves `config.json`, `hub.config.json`, `.cache/`, recordings, logs, the private Library state and the Git repository. No setup, camera discovery or account-login commands are run.
-6. Restarts the new service, retaining the prior service's environment settings, and checks the local dashboard/version. If update/startup fails, it restores the old application and prior service. Current provider tokens are kept, including any that legitimately rotated during startup.
+1. Extract the current transfer ZIP outside the installed application directory.
+2. Double-click **Install.command** or **Update.command** in the extracted release.
+3. Confirm the printed paths and approve macOS Keychain authorization if requested.
+4. Wait for **Migration complete — verified running …**, then reload the dashboard. Its footer and `/api/version` show the running version.
 
-Existing Ring, Google and Tapo connections, camera assignments, LAN access code and certificate are retained on the same Mac. Existing OAuth permissions can still expire or be revoked independently of an update. Normal recording retention continues when the service restarts.
+The installer stages dependencies, stops the previous service using its existing label, migrates persistent settings/data and verifies Keychain storage. It starts the updated service from the new folder and checks its version. Only after a successful check does it archive the previous application/private state in an owner-only backup. Recordings use a filesystem move on the same disk. A recognized hub folder already at the destination is archived intact rather than merged; a second registered copy of the same hub is stopped and its service settings are kept for recovery. Unrelated destination folders or conflicting recording folders are refused.
 
-For another installation path, run from the extracted update folder:
+On failure, it restores the old folder/service and recording paths. Any tokens rotated by a partially started new service are retained during recovery. The private backup includes **Restore Migration.command** for manual recovery; unlock the login Keychain first. Restoring the same migration twice makes no further changes. Backups contain legacy configuration and credentials and must be protected as private data.
 
-```sh
-./Update.command --target "$HOME/git-repos/home-camera-hub"
-```
+Subsequent updates use `home-camera-hub` and reuse the same persistent settings and Keychain connections. The installed app does not fetch source updates automatically: run the installer from each new transfer ZIP. Git clones are suitable for development; use the installer to migrate an older server instead of manually copying its ignored files.
 
-For a read-only preflight use `./Update.command --check` (add `--target` if needed). Do not replace the installed folder with the extracted folder; let the updater merge the release into it. The updater does not open your default browser.
-
-Each completed backup includes **Restore.command** for manual application rollback. Recovery restores application files/dependencies and the prior service, while keeping current settings, credentials, event history and footage. The private settings snapshots are available separately for deliberate recovery; they are not automatically restored over refreshed tokens. Keep these backups private because they contain connection information.
-
-### Update from Git or migrate manually
-
-For an older pre-GitHub installation, run `npm run service -- uninstall` **using the old checkout first**, then move/copy your ignored `config.json` and `hub.config.json` to the new checkout. Keep its private Library state in place on the same Mac. Existing camera assignments are loaded from your local configuration, so generic placeholders do not replace them. Preserve your recording directory and `.cache/hub-events.json` as well. If `outputDirectory` is relative, copy/move that recording directory into the new checkout or point the local setting to its existing absolute location; otherwise the new checkout will start with an empty video library.
+For a read-only report, run from the extracted release:
 
 ```sh
-git pull --ff-only
-npm ci --ignore-scripts
-npm run service -- install
+./Install.command --check
 ```
 
-New installations use the generic LaunchAgent label `local.home-camera-hub`. Stop an older service before upgrading to avoid two recorders competing for streams. On another Mac, sign in separately, reconnect Tapo and authorize Google locally. Private state and footage are not included in Git clones or transfer ZIPs.
+To select explicit existing/destination folders:
+
+```sh
+./Install.command --from "$HOME/git-repos/ring-local-recorder" --target "$HOME/git-repos/home-camera-hub"
+```
+
+Keychain entries are not automatically transferred to another Mac. A separate Mac needs its own credentials or an explicitly arranged private migration. This public repository contains no deployment credentials, real camera IDs, network inventory or personal footage. See [SECURITY.md](SECURITY.md).
 
 ## Development and verification
 

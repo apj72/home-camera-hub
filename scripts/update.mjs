@@ -33,7 +33,7 @@ async function preserveSnapshot(target, stateDirectory) {
   return result;
 }
 async function verifyPreserved(snapshot) { for (const [file, hash] of snapshot) if (await digest(file) !== hash) throw new Error('A preserved settings file changed during the update. Source rollback is required.'); }
-async function updateLock(target) {
+export async function updateLock(target) {
   const lock = path.join(target, '.cache', 'updater.lock');
   await mkdir(path.dirname(lock), { recursive: true, mode: 0o700 });
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -50,14 +50,15 @@ async function updateLock(target) {
 }
 
 export async function planUpdate({ source = path.resolve(path.dirname(scriptPath), '..'), target, home = os.homedir() } = {}) {
-  target ||= path.join(home, 'git-repos', 'ring-local-recorder');
+  target ||= await exists(path.join(home, 'git-repos', 'home-camera-hub', 'package.json')) ? path.join(home, 'git-repos', 'home-camera-hub') : path.join(home, 'git-repos', 'ring-local-recorder');
   source = path.resolve(source); target = path.resolve(target);
   if (source === target || source.startsWith(target + path.sep) || target.startsWith(source + path.sep)) throw new Error('Extract the update separately from the installed application before running Update.command.');
   if (!await exists(path.join(target, 'package.json'))) throw new Error('Existing installation not found. Use --target PATH to select it; this updater does not create a fresh installation.');
   const current = await readJson(path.join(target, 'package.json')), incoming = await readJson(path.join(source, 'package.json'));
   if (!['ring-local-recorder', 'home-camera-hub'].includes(current.name) || incoming.name !== 'home-camera-hub') throw new Error('Source or destination is not a recognized camera hub installation.');
-  if (!await exists(path.join(target, 'config.json'))) throw new Error('The installed config.json is missing. Restore it before updating to preserve your camera connections.');
-  await readJson(path.join(target, 'config.json'));
+  const configuration = await exists(path.join(target, 'config.json')) ? path.join(target, 'config.json') : path.join(home, 'Library', 'Application Support', 'Home Camera Hub', 'config.json');
+  if (!await exists(configuration)) throw new Error('The installed config.json is missing. Restore it before updating to preserve your camera connections.');
+  await readJson(configuration);
   if (await exists(path.join(target, 'hub.config.json'))) await readJson(path.join(target, 'hub.config.json'));
   for (const entry of releaseEntries) {
     if (!await exists(path.join(source, entry))) throw new Error(`Incomplete update package: ${entry} is missing.`);
@@ -85,6 +86,11 @@ export function serviceEnvironment(plist, variables) {
   const xml = Object.entries(variables).map(([key, value]) => `<key>${escapeXml(key)}</key><string>${escapeXml(value)}</string>`).join('');
   return plist.replace(/(<key>EnvironmentVariables<\/key><dict>)[\s\S]*?(<\/dict>)/, (_match, open, close) => open + xml + close);
 }
+export function isAdditionalHubService(value) {
+  const directory = value?.WorkingDirectory, args = value?.ProgramArguments;
+  return value?.Label === 'local.home-camera-hub' && typeof directory === 'string' && path.isAbsolute(directory) && Array.isArray(args) &&
+    args[0] === '/usr/bin/caffeinate' && args.includes('/bin/bash') && args.includes(path.join(directory, 'scripts', 'run.sh')) && args.at(-1) === 'start';
+}
 async function bootstrap(file) {
   for (let attempt = 0; ; attempt++) {
     try { await command('/bin/launchctl', ['bootstrap', `gui/${process.getuid()}`, file], { timeout: 15000 }); return; }
@@ -107,13 +113,17 @@ export function systemOperations() {
   const node = process.execPath;
   const environment = extra => ({ ...process.env, ...extra, PATH: `${path.dirname(node)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${extra?.PATH || process.env.PATH || ''}` });
   return {
-    async inspect(target) {
+    async inspect(target, { allowOtherHub = false } = {}) {
       if (process.platform !== 'darwin') throw new Error('This updater supports macOS only.');
       const current = await serviceInfo(target);
       const genericPath = path.join(os.homedir(), 'Library', 'LaunchAgents', 'local.home-camera-hub.plist');
       if (genericPath !== current.plistPath && await exists(genericPath)) {
         const other = JSON.parse(await command('/usr/bin/plutil', ['-convert', 'json', '-o', '-', genericPath]));
-        if (path.resolve(other.WorkingDirectory || '') !== target) throw new Error('Another Home Camera Hub installation is registered. Stop that service before updating this installation.');
+        if (path.resolve(other.WorkingDirectory || '') !== target) {
+          if (!allowOtherHub) throw new Error('Another Home Camera Hub installation is registered. Stop that service before updating this installation.');
+          if (!isAdditionalHubService(other)) throw new Error('The additional registered service is not a recognized camera hub.');
+          current.additionalService = { plistPath: genericPath, label: other.Label, plist: await readFile(genericPath, 'utf8'), environment: other.EnvironmentVariables || {}, wasLoaded: await command('/bin/launchctl', ['print', `gui/${process.getuid()}/${other.Label}`]).then(() => true, () => false) };
+        }
       }
       return current;
     },
@@ -124,6 +134,10 @@ export function systemOperations() {
       await command(node, ['--input-type=module', '-e', "await import('./src/hub/controller.js'); await import('./src/hub/server.js'); await import('ring-client-api');"], { cwd: staging, environment: environment(current.environment) });
     },
     async stop(target) { await command(node, ['src/cli.js', 'service', 'uninstall'], { cwd: target, environment: environment() }); },
+    async stopAdditional(service) {
+      await command('/bin/launchctl', ['bootout', `gui/${process.getuid()}/${service.label}`]).catch(() => {});
+      await unlink(service.plistPath).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    },
     async waitStopped(stateDirectory) {
       const lock = path.join(stateDirectory, 'recorder.lock');
       for (let attempt = 0; attempt < 80; attempt++) {
@@ -145,16 +159,21 @@ export function systemOperations() {
       plist = serviceEnvironment(plist, variables);
       const destination = path.join(os.homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
       await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
-      await mkdir(path.join(target, 'logs'), { recursive: true, mode: 0o700 });
+      await mkdir(path.join(previous.environment?.RING_RECORDER_STATE_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'Home Camera Hub'), 'logs'), { recursive: true, mode: 0o700 });
       await writeFile(destination, plist, { mode: 0o600 });
       await command('/bin/launchctl', ['bootout', `gui/${process.getuid()}/${label}`]).catch(() => {});
       await bootstrap(destination);
     },
     async restoreService(previous) {
-      if (!previous.plist) return;
-      await mkdir(path.dirname(previous.plistPath), { recursive: true, mode: 0o700 });
-      await writeFile(previous.plistPath, previous.plist, { mode: 0o600 });
-      if (previous.wasLoaded) await bootstrap(previous.plistPath);
+      for (const service of [previous, previous.additionalService].filter(Boolean)) {
+        if (!service.plist) continue;
+        await mkdir(path.dirname(service.plistPath), { recursive: true, mode: 0o700 });
+        await writeFile(service.plistPath, service.plist, { mode: 0o600 });
+        if (service.wasLoaded) {
+          await command('/bin/launchctl', ['bootout', `gui/${process.getuid()}/${service.label}`]).catch(() => {});
+          await bootstrap(service.plistPath);
+        }
+      }
     },
     async healthy(version) {
       const deadline = Date.now() + 45000;
@@ -213,7 +232,7 @@ export async function runUpdate({ source, target, home = os.homedir(), backupRoo
   const release = await updateLock(plan.target);
   let staging, backup, manifest, stopped = false, replacing = false, starting = false;
   try {
-    log(`Updating ${plan.fromVersion} to ${plan.toVersion}\nInstallation: ${plan.target}`);
+    log(`Updating ${plan.fromVersion} to ${plan.toVersion}\nRelease source: ${plan.source}\nInstallation destination: ${plan.target}`);
     staging = await mkdtemp(path.join(path.dirname(plan.target), '.camera-hub-update-'));
     for (const entry of releaseEntries) await cp(path.join(plan.source, entry), path.join(staging, entry), { recursive: true });
     log('Preparing dependencies before stopping the current recorder…');

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, access, symlink, stat, cp } from '
 import path from 'node:path';
 import os from 'node:os';
 import { makePlist } from '../src/service.js';
-import { planUpdate, runUpdate, restoreBackup, releaseEntries, serviceEnvironment } from '../scripts/update.mjs';
+import { planUpdate, runUpdate, restoreBackup, releaseEntries, serviceEnvironment, isAdditionalHubService } from '../scripts/update.mjs';
 
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'hub-update-test-'));
@@ -52,6 +52,13 @@ async function fixture() {
   return { root, source, target, home, stateDirectory, preserved, calls, operations, options: { source, target, home, operations, log() {} } };
 }
 async function assertPreserved(files) { for (const [file, text] of files) assert.equal(await readFile(file, 'utf8'), text, `Changed preserved file: ${path.basename(file)}`); }
+
+test('a stale hub LaunchAgent is recognized from its exact label and launcher without reading a deleted Downloads folder', () => {
+  const value = { Label: 'local.home-camera-hub', WorkingDirectory: '/tmp/deleted-hub-release', ProgramArguments: ['/usr/bin/caffeinate', '-i', '/bin/bash', '/tmp/deleted-hub-release/scripts/run.sh', 'start'] };
+  assert.equal(isAdditionalHubService(value), true);
+  assert.equal(isAdditionalHubService({ ...value, Label: 'local.unrelated-service' }), false);
+  assert.equal(isAdditionalHubService({ ...value, ProgramArguments: ['/bin/bash', '/tmp/unrelated.sh'] }), false);
+});
 
 test('updater replaces only application files and dependencies, preserving every connection and data file byte-for-byte', async () => {
   const f = await fixture(); const result = await runUpdate(f.options);

@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { initializeConfig, loadConfig, configPath, stateDirectory, authPath, writePrivateJson, validateConfig } from './config.js';
+import { initializeConfig, loadConfig, configPath, stateDirectory, projectDirectory, credentialStore, writePrivateJson, validateConfig } from './config.js';
 import { acquireLock, ensureStorage } from './storage.js';
 import { run } from './process.js';
 import { Recorder } from './recorder.js';
@@ -43,7 +43,7 @@ async function doctor({ requireLogin = false } = {}) {
   const free = await ensureStorage(config.outputDirectory, config.minimumFreeGB);
   console.log(`OK ${(free / 1024 ** 3).toFixed(1)} GB free; clips go to ${config.outputDirectory}`);
   let authenticated = false;
-  try { const auth = JSON.parse(await readFile(authPath, 'utf8')); authenticated = Boolean(auth.refreshToken && auth.systemId); } catch {}
+  const auth = await credentialStore.read('ring'); authenticated = Boolean(auth?.refreshToken && auth?.systemId);
   console.log(`${authenticated ? 'OK Saved login exists (not yet verified with Ring)' : 'NEEDS SIGN-IN: npm run login'}`);
   if (requireLogin && !authenticated) throw new Error('Sign in before starting the recorder.');
   const enabled = config.cameras.filter(camera => camera.enabled);
@@ -66,6 +66,11 @@ async function main() {
   const command = positionals[0] ?? 'help';
   if (command === 'help' || values.help) { console.log(help); return; }
   if (command === 'setup') {
+    if (process.platform === 'darwin' && !await credentialStore.keychain()) {
+      const { buildKeychainHelper } = await import('../scripts/keychain-helper.mjs');
+      await buildKeychainHelper(projectDirectory, stateDirectory);
+      await credentialStore.restoreOrCreate();
+    }
     const created = await initializeConfig();
     console.log(`${created ? 'Created' : 'Keeping existing'} ${configPath}`);
     const config = JSON.parse(await readFile(configPath, 'utf8'));
@@ -77,7 +82,7 @@ async function main() {
     }
     await writePrivateJson(configPath, config);
     await doctor();
-    console.log('Next: npm run login, then npm run cameras -- --save');
+    console.log((await credentialStore.read('ring'))?.refreshToken ? 'Existing Ring connection retained. Camera settings are kept in the private Application Support folder.' : 'Next: npm run login, then npm run cameras -- --save');
     return;
   }
   if (command === 'doctor') { await doctor(); return; }
