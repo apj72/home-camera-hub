@@ -172,7 +172,7 @@ export class HubController {
     if (!item) throw Object.assign(new Error('History event is no longer available.'), { status: 404 });
     return item;
   }
-  info() { return { name: 'Home Camera Hub', version: '0.8.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime) }; }
+  info() { return { name: 'Home Camera Hub', version: '0.9.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime) }; }
   async state() {
     const recordings = (await this.library.scan()).sort((a, b) => b.at.localeCompare(a.at));
     const neighbours = this.runtime ? await this.neighbours.read() : [];

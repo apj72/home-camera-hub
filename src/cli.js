@@ -44,10 +44,10 @@ async function doctor({ requireLogin = false } = {}) {
   console.log(`OK ${(free / 1024 ** 3).toFixed(1)} GB free; clips go to ${config.outputDirectory}`);
   let authenticated = false;
   const auth = await credentialStore.read('ring'); authenticated = Boolean(auth?.refreshToken && auth?.systemId);
-  console.log(`${authenticated ? 'OK Saved login exists (not yet verified with Ring)' : 'NEEDS SIGN-IN: npm run login'}`);
+  console.log(`${authenticated ? 'OK Saved login exists (not yet verified with Ring)' : 'NEEDS SIGN-IN: double-click Login.command'}`);
   if (requireLogin && !authenticated) throw new Error('Sign in before starting the recorder.');
   const enabled = config.cameras.filter(camera => camera.enabled);
-  console.log(`${enabled.length ? 'OK' : 'NEEDS CAMERA SETUP:'} ${enabled.length} camera(s) enabled${enabled.length ? '' : '; npm run cameras -- --save'}`);
+  console.log(`${enabled.length ? 'OK' : 'NEEDS CAMERA SETUP:'} ${enabled.length} camera(s) enabled${enabled.length ? '' : '; Login.command will discover your cameras'}`);
   if (requireLogin && !enabled.length) throw new Error('No cameras enabled in config.json.');
   return config;
 }
@@ -82,7 +82,7 @@ async function main() {
     }
     await writePrivateJson(configPath, config);
     await doctor();
-    console.log((await credentialStore.read('ring'))?.refreshToken ? 'Existing Ring connection retained. Camera settings are kept in the private Application Support folder.' : 'Next: npm run login, then npm run cameras -- --save');
+    console.log((await credentialStore.read('ring'))?.refreshToken ? 'Existing Ring connection retained. Camera settings are kept in the private Application Support folder.' : 'Next: double-click Login.command to sign in, discover cameras and start the server.');
     return;
   }
   if (command === 'doctor') { await doctor(); return; }

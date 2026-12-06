@@ -65,6 +65,27 @@ test('migration relocates the application, data, all connection credentials and 
   assert.equal(JSON.parse(await readFile(path.join(f.oldState, 'auth.json'), 'utf8')).refreshToken, 'rotated-after-recovery');
 });
 
+test('bundled migration keeps a recovery runtime, publishes its install marker before startup and restores legacy executable paths', async t => {
+  const f = await fixture(t);
+  await mkdir(path.join(f.source, 'runtime/bin'), { recursive: true });
+  await writeFile(path.join(f.source, 'runtime/manifest.json'), '{}');
+  await writeFile(path.join(f.source, 'runtime/bin/node'), 'synthetic recovery node');
+  await mkdir(path.join(f.source, 'node_modules'));
+  f.operations.prepare = async stage => { await access(path.join(stage, 'runtime/bin/node')); };
+  const start = f.operations.start;
+  f.operations.start = async (...args) => {
+    assert.equal(JSON.parse(await readFile(path.join(f.dataDirectory, 'installation.json'), 'utf8')).directory, f.destination);
+    return start(...args);
+  };
+  const result = await migrateInstallation(f.options);
+  assert.equal(await readFile(path.join(result.backup, 'recovery-node'), 'utf8'), 'synthetic recovery node');
+  assert.equal(JSON.parse(await readFile(path.join(f.dataDirectory, 'config.json'), 'utf8')).ffmpegPath, path.join(f.destination, 'runtime/bin/ffmpeg'));
+  await restoreMigration(result.backup, { operations: f.operations, vaultFactory: f.vaultFactory, log() {} });
+  const old = JSON.parse(await readFile(path.join(f.installed, 'config.json'), 'utf8'));
+  assert.equal(old.ffmpegPath, 'ffmpeg'); assert.equal(old.ffprobePath, 'ffprobe');
+  await assert.rejects(access(path.join(f.dataDirectory, 'installation.json')));
+});
+
 test('failed new startup restores the original folder/service and retains credentials rotated during startup', async t => {
   const f = await fixture(t);
   f.operations.healthy = async () => {

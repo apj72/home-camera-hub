@@ -22,9 +22,9 @@ Provider support depends on the camera model, account permissions, firmware and 
 
 ## Requirements
 
-- An Apple Silicon Mac, logged in and connected to your network. Current Homebrew supports macOS 15 or newer.
-- [Homebrew](https://brew.sh/), Node.js **24** (or 22.19+) and FFmpeg/FFprobe.
-- Apple Command Line Tools (`xcode-select --install`) to compile the small signed Keychain helper; Homebrew installations normally already have these tools.
+- An Apple Silicon Mac (M1 or newer), running **macOS 13.5 or newer**, logged in and connected to your network.
+- The complete **home-camera-hub-mac.zip** transfer installer. It includes Node, FFmpeg/FFprobe, production dependencies and a precompiled Keychain helper. **No Homebrew, npm, Git, Xcode or Command Line Tools are needed on the server iMac.**
+- Enough free disk space for the application, private update backups and recordings. The ZIP is approximately 91 MB; the installed application is larger once extracted.
 - Ring credentials and two-factor verification for Ring cameras.
 - A dedicated Tapo **Camera Account** for RTSP/ONVIF cameras.
 - Google Cloud/Device Access configuration for Nest cameras.
@@ -35,23 +35,18 @@ The main recorder currently requires at least one enabled Ring camera to start. 
 
 For an existing server, extract the latest transfer ZIP **separately**, for example in Downloads, and double-click **Install.command**. **Update.command** uses the same installer. It detects the old `~/git-repos/ring-local-recorder` installation and migrates it to `~/git-repos/home-camera-hub`, preserving camera connections and data. Do not rename, delete or manually replace your existing installation first.
 
-The installer prints the release source/version, detected installation, new destination and currently running dashboard version. It stages production dependencies and builds the Keychain helper before stopping the old recorder. Approve macOS Keychain access if requested. Success is reported only after the new service answers with the expected version.
+The installer prints the release source/version, detected installation, new destination and currently running dashboard version. It validates the bundled runtime and dependencies and prepares the precompiled Keychain helper before stopping the old recorder. Approve macOS Keychain access if requested. Success is reported only after the new service answers with the expected version. Existing connections, settings, certificates and recordings are retained; there is no need to sign in again.
 
-For a new server, install Homebrew and its shell setup first, then:
+For a **new server**:
 
-```sh
-brew install node@24 ffmpeg
-```
+1. Copy the complete ZIP to the iMac and extract it in Downloads. Keep the extracted folder together.
+2. Double-click **Install.command**. It installs application files at `~/git-repos/home-camera-hub` and persistent data outside that folder.
+3. Double-click **Login.command** in the installed application folder. It signs into Ring, discovers cameras and starts the background service.
+4. Enter your Ring password and verification code in the Terminal window. The password is not saved; connection tokens are stored in the login Keychain.
 
-Extract the transfer ZIP and run **Install.command**. It installs application files at `~/git-repos/home-camera-hub` and persistent data outside that folder. Then use Terminal in the installed application folder:
+Camera discovery enables newly found doorbells and leaves other types disabled; assign/enable them in Connections as appropriate. Login/Start/Restart/Stop commands from a downloaded release redirect to the installed folder after installation, so they cannot register another copy in Downloads.
 
-```sh
-npm run login
-npm run cameras -- --save
-npm run service -- install
-```
-
-Enter your Ring password and verification code in your own Terminal. The password is not saved. Connection tokens are stored in the login Keychain. Camera discovery enables newly found doorbells and leaves other types disabled; assign/enable them in Connections as appropriate.
+macOS may request Keychain access or permission to run downloaded commands. Review the installer and use **System Settings → Privacy & Security → Open Anyway** if macOS blocks it. The package is not notarized; the installer does not bypass macOS security settings or open your browser.
 
 Open **http://localhost:8770** on the server Mac. Its footer shows the running version. Before starting, check that the default ports are available on this Mac; use your local port registry if you maintain one. Installation does not open a browser.
 
@@ -61,7 +56,7 @@ Open **Connections** in the dashboard. Camera names and locations can be edited 
 
 ### Ring
 
-Sign in and discover cameras using the commands above. Additional Ring cameras can be assigned after configuration in Ring and a recorder restart. Enable the cameras you want to record.
+On a new server, double-click **Login.command** to sign in and discover cameras. Additional Ring cameras can be assigned after configuration in Ring and a recorder restart. Enable the cameras you want to record.
 
 ### Tapo
 
@@ -221,6 +216,11 @@ Keychain entries are not automatically transferred to another Mac. A separate Ma
 
 ## Development and verification
 
+Development tools are needed only to change the source or build a new transfer ZIP. On the development Mac, install Node 24 (or 22.19+), FFmpeg/FFprobe and Apple Command Line Tools, then run `npm ci`. Building the complete package requires an Apple Silicon development Mac and an internet connection for pinned runtime sources and dependencies. The first build compiles static FFmpeg/x264; subsequent builds reuse the ignored local build cache.
+
+`npm run package` creates `dist/home-camera-hub-mac.zip` with the complete runtime. Official Node and media source downloads have pinned SHA-256 checksums in `scripts/runtime-sources.json`. The package includes FFmpeg/x264 corresponding source archives, build instructions and third-party licenses in `runtime/sources` and `runtime/licenses`. These generated assets stay out of Git. GitHub's automatically generated source ZIP is a development checkout and does not include the runtime.
+
+
 ```sh
 npm test
 npm run test:ui
@@ -237,6 +237,10 @@ Browser checks use Google Chrome with a disposable isolated profile and a tempor
 `npm run check:public` checks tracked file paths and recognizable credentials before publication. Run it after staging changes, and also review the diff: automated pattern checks cannot identify every possible secret. Tests and the transfer package do not include private deployment notes or footage.
 
 ## Service commands
+
+On the iMac, double-click **Restart.command** to start/restart the background server, **Stop.command** to stop it, or **Check Installation.command** for a read-only version/path report. Use the newest extracted release for a pre-installation check. Running Install from the already installed copy does not fetch updates; use the next complete transfer ZIP.
+
+For developers using a source checkout:
 
 ```sh
 npm run service -- status

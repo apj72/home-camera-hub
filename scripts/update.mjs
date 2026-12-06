@@ -8,8 +8,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const scriptPath = fileURLToPath(import.meta.url);
-export const releaseEntries = ['package.json', 'package-lock.json', 'README.md', 'SECURITY.md', 'config.example.json', '.gitignore', 'src', 'public', 'scripts', 'test', 'Install.command', 'Login.command', 'Start.command', 'Update.command'];
-const managedEntries = [...releaseEntries, 'node_modules'];
+export const releaseEntries = ['package.json', 'package-lock.json', 'README.md', 'SECURITY.md', 'config.example.json', '.gitignore', 'src', 'public', 'scripts', 'test', 'Install.command', 'Login.command', 'Start.command', 'Update.command', 'Restart.command', 'Stop.command', 'Check Installation.command'];
+const managedEntries = [...releaseEntries, 'node_modules', 'runtime'];
+export async function applicationEntries(source) { return [...releaseEntries, ...(await exists(path.join(source, 'runtime', 'manifest.json')) ? ['runtime', 'node_modules'] : [])]; }
 const defaultState = home => path.join(home, 'Library', 'Application Support', 'Ring Local Recorder');
 const defaultBackups = home => path.join(home, 'Library', 'Application Support', 'Home Camera Hub', 'Backups');
 const exists = async file => { try { await access(file); return true; } catch { return false; } };
@@ -60,7 +61,7 @@ export async function planUpdate({ source = path.resolve(path.dirname(scriptPath
   if (!await exists(configuration)) throw new Error('The installed config.json is missing. Restore it before updating to preserve your camera connections.');
   await readJson(configuration);
   if (await exists(path.join(target, 'hub.config.json'))) await readJson(path.join(target, 'hub.config.json'));
-  for (const entry of releaseEntries) {
+  for (const entry of await applicationEntries(source)) {
     if (!await exists(path.join(source, entry))) throw new Error(`Incomplete update package: ${entry} is missing.`);
     await rejectLinks(path.join(source, entry));
   }
@@ -128,6 +129,14 @@ export function systemOperations() {
       return current;
     },
     async prepare(staging, current) {
+      if (await exists(path.join(staging, 'runtime', 'manifest.json'))) {
+        const { validateBundle } = await import(pathToFileURL(path.join(staging, 'src', 'bundle.js')).href);
+        await validateBundle(staging);
+        const bundledNode = path.join(staging, 'runtime', 'bin', 'node');
+        await command(bundledNode, ['--input-type=module', '-e', "await import('./src/hub/controller.js'); await import('./src/hub/server.js'); await import('ring-client-api');"], { cwd: staging });
+        for (const tool of ['ffmpeg', 'ffprobe']) await command(path.join(staging, 'runtime', 'bin', tool), ['-version']);
+        return;
+      }
       const npm = path.join(path.dirname(node), 'npm');
       await access(npm, constants.X_OK);
       await command(npm, ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: staging, environment: environment(current.environment), timeout: 600000 });
@@ -150,9 +159,11 @@ export function systemOperations() {
       throw new Error('The recorder is still running. Stop any foreground recorder and retry.');
     },
     async start(target, previous) {
-      const env = environment(previous.environment);
-      await command(node, ['src/cli.js', 'doctor'], { cwd: target, environment: env });
-      let plist = await command(node, ['src/cli.js', 'service', 'print'], { cwd: target, environment: env });
+      const bundledBin = path.join(target, 'runtime', 'bin');
+      const runtimeNode = await exists(path.join(bundledBin, 'node')) ? path.join(bundledBin, 'node') : node;
+      const env = environment(previous.environment); env.PATH = `${bundledBin}:${env.PATH}`;
+      await command(runtimeNode, ['src/cli.js', 'doctor'], { cwd: target, environment: env });
+      let plist = await command(runtimeNode, ['src/cli.js', 'service', 'print'], { cwd: target, environment: env });
       const label = /<key>Label<\/key><string>([a-zA-Z0-9._-]+)<\/string>/.exec(plist)?.[1];
       if (!label) throw new Error('Could not generate the updated login service.');
       const variables = { ...previous.environment, PATH: env.PATH };
@@ -201,7 +212,7 @@ async function backupPrivateFiles(backup, target, stateDirectory) {
   for (const name of ['auth.json', 'hub-secrets.json', 'network']) if (await exists(path.join(stateDirectory, name))) await cp(path.join(stateDirectory, name), path.join(backup, 'private-state', name), { recursive: true, preserveTimestamps: true });
 }
 function recoveryLauncher() {
-  return '#!/bin/bash\nset -u\ncd "$(dirname "$0")"\nnode_bin=""\nfor candidate in /opt/homebrew/opt/node@24/bin/node /usr/local/opt/node@24/bin/node /opt/homebrew/opt/node@22/bin/node /usr/local/opt/node@22/bin/node; do\n  if [ -x "$candidate" ]; then node_bin="$candidate"; break; fi\ndone\nif [ -z "$node_bin" ]; then echo "Install Homebrew Node 24 before restoring."; exit 1; fi\n"$node_bin" update.mjs --restore "$PWD"\nresult=$?\nif [ -t 0 ]; then read -r -p "Press Return to close."; fi\nexit "$result"\n';
+  return '#!/bin/bash\nset -u\ncd "$(dirname "$0")"\nnode_bin=""\nfor candidate in "$PWD/recovery-node" /opt/homebrew/opt/node@24/bin/node /usr/local/opt/node@24/bin/node /opt/homebrew/opt/node@22/bin/node /usr/local/opt/node@22/bin/node; do\n  if [ -x "$candidate" ]; then node_bin="$candidate"; break; fi\ndone\nif [ -z "$node_bin" ]; then echo "Recovery runtime is missing. Keep the complete backup folder together."; exit 1; fi\n"$node_bin" update.mjs --restore "$PWD"\nresult=$?\nif [ -t 0 ]; then read -r -p "Press Return to close."; fi\nexit "$result"\n';
 }
 async function restoreApplication(backup, manifest) {
   for (const entry of managedEntries) {
@@ -234,7 +245,7 @@ export async function runUpdate({ source, target, home = os.homedir(), backupRoo
   try {
     log(`Updating ${plan.fromVersion} to ${plan.toVersion}\nRelease source: ${plan.source}\nInstallation destination: ${plan.target}`);
     staging = await mkdtemp(path.join(path.dirname(plan.target), '.camera-hub-update-'));
-    for (const entry of releaseEntries) await cp(path.join(plan.source, entry), path.join(staging, entry), { recursive: true });
+    for (const entry of await applicationEntries(plan.source)) await cp(path.join(plan.source, entry), path.join(staging, entry), { recursive: true });
     log('Preparing dependencies before stopping the current recorder…');
     await operations.prepare(staging, previousService);
     backupRoot ||= plan.backupRoot;
@@ -245,6 +256,7 @@ export async function runUpdate({ source, target, home = os.homedir(), backupRoo
     manifest = { application: 'home-camera-hub-updater', target: plan.target, previousEntries, previousService, fromVersion: plan.fromVersion, toVersion: plan.toVersion, status: 'prepared', createdAt: new Date().toISOString() };
     await privateJson(path.join(backup, 'update-info.json'), manifest);
     await copyFile(scriptPath, path.join(backup, 'update.mjs'));
+    if (await exists(path.join(staging, 'runtime', 'bin', 'node'))) await copyFile(path.join(staging, 'runtime', 'bin', 'node'), path.join(backup, 'recovery-node'));
     await writeFile(path.join(backup, 'Restore.command'), recoveryLauncher(), { mode: 0o700 });
     log('Stopping the previous login service…');
     stopped = true;
@@ -256,7 +268,7 @@ export async function runUpdate({ source, target, home = os.homedir(), backupRoo
     replacing = true;
     for (const entry of managedEntries) {
       await rm(path.join(plan.target, entry), { recursive: true, force: true });
-      await rename(path.join(staging, entry), path.join(plan.target, entry));
+      if (await exists(path.join(staging, entry))) await rename(path.join(staging, entry), path.join(plan.target, entry));
     }
     await verifyPreserved(snapshot);
     log('Starting the updated recorder using your existing connections…');

@@ -2,7 +2,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { access, readFile, writeFile, mkdir, mkdtemp, cp, rename, readdir, rm, lstat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { releaseEntries, systemOperations, planUpdate, updateLock } from './update.mjs';
+import { applicationEntries, systemOperations, planUpdate, updateLock } from './update.mjs';
 import { buildKeychainHelper } from './keychain-helper.mjs';
 import { CredentialStore, atomicJson } from '../src/credentials.js';
 
@@ -12,11 +12,12 @@ const inside = (parent, child) => child === parent || child.startsWith(parent + 
 const defaults = home => path.join(home, 'Library', 'Application Support', 'Home Camera Hub');
 async function copyIf(source, target) { if (source !== target && await exists(source)) await cp(source, target, { recursive: true, preserveTimestamps: true }); }
 async function writeRecovery(backup, source) {
-  for (const file of ['scripts/migrate.mjs', 'scripts/update.mjs', 'scripts/keychain-helper.mjs', 'src/credentials.js']) {
+  for (const file of ['scripts/migrate.mjs', 'scripts/update.mjs', 'scripts/keychain-helper.mjs', 'src/credentials.js', 'src/bundle.js']) {
     const destination = path.join(backup, 'recovery', file); await mkdir(path.dirname(destination), { recursive: true }); await cp(path.join(source, file), destination);
   }
   await atomicJson(path.join(backup, 'recovery', 'package.json'), { name: 'home-camera-hub-recovery', private: true, type: 'module' });
-  await writeFile(path.join(backup, 'Restore Migration.command'), '#!/bin/bash\nset -u\ncd "$(dirname "$0")"\nfor task_node in /opt/homebrew/opt/node@24/bin/node /usr/local/opt/node@24/bin/node /opt/homebrew/opt/node@22/bin/node /usr/local/opt/node@22/bin/node; do\n  if [ -x "$task_node" ]; then "$task_node" recovery/scripts/migrate.mjs --restore "$PWD"; task_result=$?; if [ -t 0 ]; then read -r -p "Press Return to close."; fi; exit "$task_result"; fi\ndone\necho "Install Homebrew Node 24 before restoring."\nexit 1\n', { mode: 0o700 });
+  await copyIf(path.join(source, 'runtime', 'bin', 'node'), path.join(backup, 'recovery-node'));
+  await writeFile(path.join(backup, 'Restore Migration.command'), '#!/bin/bash\nset -u\ncd "$(dirname "$0")"\nfor task_node in "$PWD/recovery-node" /opt/homebrew/opt/node@24/bin/node /usr/local/opt/node@24/bin/node /opt/homebrew/opt/node@22/bin/node /usr/local/opt/node@22/bin/node; do\n  if [ -x "$task_node" ]; then "$task_node" recovery/scripts/migrate.mjs --restore "$PWD"; task_result=$?; if [ -t 0 ]; then read -r -p "Press Return to close."; fi; exit "$task_result"; fi\ndone\necho "Recovery runtime is missing. Keep the complete backup folder together."\nexit 1\n', { mode: 0o700 });
 }
 
 export async function restoreMigration(backup, { operations = systemOperations(), vaultFactory = directory => new CredentialStore(directory), log = console.log } = {}) {
@@ -64,11 +65,17 @@ export async function restoreMigration(backup, { operations = systemOperations()
     const currentConfig = await json(path.join(record.dataDirectory, 'config.json'));
     if (currentConfig) {
       if (record.mediaSource) currentConfig.outputDirectory = record.mediaSource;
+      if (record.oldExecutables) Object.assign(currentConfig, record.oldExecutables);
       await atomicJson(record.rootConfig ? path.join(record.installed, 'config.json') : path.join(record.dataDirectory, 'config.json'), currentConfig);
     }
     await copyIf(path.join(record.dataDirectory, 'hub.config.json'), path.join(record.installed, 'hub.config.json'));
     await copyIf(path.join(record.dataDirectory, '.cache'), path.join(record.installed, '.cache'));
     await copyIf(path.join(record.dataDirectory, 'network'), path.join(record.oldState, 'network'));
+  }
+  if (record.newInstalled === false || record.status === 'complete') {
+    const marker = path.join(record.dataDirectory, 'installation.json');
+    if (record.previousInstallation) await atomicJson(marker, record.previousInstallation);
+    else await rm(marker, { force: true });
   }
   if (record.stopped) await operations.restoreService(record.previousService);
   record.status = 'restored'; await atomicJson(path.join(backup, 'migration-info.json'), record);
@@ -95,14 +102,14 @@ export async function migrateInstallation({ source, installed, destination, home
   let backup, record;
   try {
     log(`Migrating ${plan.fromVersion} → ${plan.toVersion}\nExisting installation: ${installed}\nNew application folder: ${destination}\nPersistent data: ${dataDirectory}\nCredentials: macOS login Keychain`);
-    for (const entry of releaseEntries) await cp(path.join(source, entry), path.join(staging, entry), { recursive: true });
+    for (const entry of await applicationEntries(source)) await cp(path.join(source, entry), path.join(staging, entry), { recursive: true });
     await operations.prepare(staging, previous);
     log('Preparing the private Keychain helper before stopping the recorder…');
     await buildHelper(staging, dataDirectory);
     const backupRoot = path.join(dataDirectory, 'Backups'); await mkdir(backupRoot, { recursive: true, mode: 0o700 });
     backup = await mkdtemp(path.join(backupRoot, 'migration-'));
     await writeRecovery(backup, staging);
-    record = { application: 'home-camera-hub-migration', installed, destination, dataDirectory, oldState, rootConfig, previousService: previous, status: 'prepared', stopped: false, started: false, newInstalled: false };
+    record = { application: 'home-camera-hub-migration', installed, destination, dataDirectory, oldState, rootConfig, previousService: previous, previousInstallation: await json(path.join(dataDirectory, 'installation.json')), status: 'prepared', stopped: false, started: false, newInstalled: false };
     await atomicJson(path.join(backup, 'migration-info.json'), record);
     record.stopped = true;
     await atomicJson(path.join(backup, 'migration-info.json'), record);
@@ -116,6 +123,11 @@ export async function migrateInstallation({ source, installed, destination, home
     const raw = await json(path.join(installed, 'config.json')) || await json(path.join(dataDirectory, 'config.json'));
     if (!raw?.outputDirectory || !Array.isArray(raw.cameras)) throw new Error('The existing configuration is incomplete.');
     await atomicJson(path.join(backup, 'original-config.json'), raw);
+    record.oldExecutables = { ffmpegPath: raw.ffmpegPath || 'ffmpeg', ffprobePath: raw.ffprobePath || 'ffprobe' };
+    if (await exists(path.join(staging, 'runtime', 'manifest.json'))) {
+      raw.ffmpegPath = path.join(destination, 'runtime', 'bin', 'ffmpeg');
+      raw.ffprobePath = path.join(destination, 'runtime', 'bin', 'ffprobe');
+    }
     const hubConfig = await json(path.join(installed, 'hub.config.json')) || await json(path.join(dataDirectory, 'hub.config.json'));
     const oldVault = vaultFactory(oldState), vault = vaultFactory(dataDirectory);
     record.oldKeychain = await oldVault.keychain();
@@ -142,6 +154,7 @@ export async function migrateInstallation({ source, installed, destination, home
     else if (await exists(destination)) { record.releaseArchived = true; await atomicJson(path.join(backup, 'migration-info.json'), record); await rename(destination, path.join(backup, 'extracted-release')); }
     await rename(staging, destination); record.newInstalled = true;
     await atomicJson(path.join(backup, 'migration-info.json'), record);
+    await atomicJson(path.join(dataDirectory, 'installation.json'), { application: 'home-camera-hub', directory: destination, layout: 2 });
     const current = { ...previous, environment: { ...previous.environment, RING_RECORDER_STATE_DIR: dataDirectory } };
     record.started = true;
     await atomicJson(path.join(backup, 'migration-info.json'), record);

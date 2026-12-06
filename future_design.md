@@ -64,6 +64,14 @@ Review false positives, missed objects and unsupported descriptions. A still ima
 
 Keep the original image or recording available for review. Initially, AI output should enrich events rather than independently control security actions or replace existing camera alerts.
 
+## Installation on a non-development iMac
+
+The server iMac must not require Homebrew, Git, npm, Python, pip, Swift or Xcode tools. Use the complete hub transfer installer, with its bundled Node, video tools, production dependencies and precompiled Keychain helper.
+
+For the optional AI feature, provide a dashboard setup flow that checks macOS compatibility, available memory and disk space, installs a compatible local AI runtime, and downloads the selected model only after the user enables AI. Show download size, progress, cancellation, retry and clear errors. Validate downloaded runtime/model provenance and integrity. Package a supported runtime or use its supported installer; do not assume Ollama is already installed or require terminal commands on the iMac. Check runtime redistribution terms and platform requirements before choosing delivery details.
+
+Keep models, AI settings and results in private persistent storage outside the code folder. Updates must reuse them and preserve camera connections. Include start/stop, health checks, repair and uninstall controls for the AI component; deleting model files must be an explicit choice. Keep AI disabled until setup and a local analysis check pass. AI's operating-system minimum may be higher than the base hub's requirement and must be shown before installation.
+
 ## Delivery sequence
 
 1. Local runtime configuration and connection checks; manual **Analyse still** with saved results.

@@ -3,7 +3,7 @@ import os from 'node:os';
 import { access, readFile, mkdir, mkdtemp, cp, rename, rm, lstat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { releaseEntries, systemOperations } from './update.mjs';
+import { applicationEntries, systemOperations } from './update.mjs';
 import { migrateInstallation } from './migrate.mjs';
 import { buildKeychainHelper } from './keychain-helper.mjs';
 import { CredentialStore, atomicJson } from '../src/credentials.js';
@@ -45,8 +45,10 @@ export async function runningDashboard(fetcher = fetch) {
   return null;
 }
 async function setupCommand(directory, dataDirectory) {
+  const bin = path.join(directory, 'runtime', 'bin');
+  const executable = await exists(path.join(bin, 'node')) ? path.join(bin, 'node') : process.execPath;
   await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['src/cli.js', 'setup'], { cwd: directory, env: { ...process.env, RING_RECORDER_STATE_DIR: dataDirectory }, stdio: 'inherit' });
+    const child = spawn(executable, ['src/cli.js', 'setup'], { cwd: directory, env: { ...process.env, PATH: `${bin}:${process.env.PATH || ''}`, RING_RECORDER_STATE_DIR: dataDirectory }, stdio: 'inherit' });
     child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error('New server setup failed. Saved data was retained.')));
   });
 }
@@ -55,7 +57,7 @@ export async function freshInstall(plan, { operations = systemOperations(), buil
   const staging = await mkdtemp(path.join(path.dirname(plan.target), '.camera-hub-install-'));
   let releaseBackup;
   try {
-    for (const entry of releaseEntries) {
+    for (const entry of await applicationEntries(plan.source)) {
       if ((await lstat(path.join(plan.source, entry))).isSymbolicLink()) throw new Error('The release must not contain symbolic links.');
       await cp(path.join(plan.source, entry), path.join(staging, entry), { recursive: true });
     }
@@ -80,7 +82,7 @@ export async function freshInstall(plan, { operations = systemOperations(), buil
       log(`Existing settings and Keychain connections restored. Running ${plan.toVersion} from ${plan.target}.`);
       return { target: plan.target, version: plan.toVersion, status: 'restored' };
     }
-    log(`Server files installed at ${plan.target}\nSettings and data: ${plan.dataDirectory}\nCredentials: macOS login Keychain\nUse Login.command if Ring is not signed in, discover cameras, then run npm run service -- install in the application folder.`);
+    log(`Server files installed at ${plan.target}\nSettings and data: ${plan.dataDirectory}\nCredentials: macOS login Keychain\nFor first setup, double-click Login.command in the installed folder. It will sign in, discover Ring cameras and start the server for you.`);
     return { target: plan.target, version: plan.toVersion, status: 'installed' };
   } catch (error) {
     if (releaseBackup && !await exists(plan.target)) await rename(path.join(releaseBackup, 'release'), plan.target);

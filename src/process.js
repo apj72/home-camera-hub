@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 
-export function run(executable, args, { timeoutMs = 15000 } = {}) {
+export function run(executable, args, { timeoutMs = 15000, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(executable, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`${executable} timed out.`)); }, timeoutMs);
     child.stdout.on('data', data => { stdout = (stdout + data).slice(-100000); });
