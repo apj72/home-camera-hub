@@ -84,6 +84,8 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   assert.match(root.body, /Welcome home/);
   assert.doesNotMatch(root.body, /camera-grid/);
   assert.equal((await request(base, '/api/state')).status, 401);
+  assert.equal((await request(base, '/api/version')).status, 401);
+  assert.equal((await request(base, '/api/state?fields=version')).status, 401);
   for (const asset of ['/manifest.webmanifest', '/icons/apple-touch-icon.png', '/icons/icon-192.png', '/icons/icon-512.png']) assert.equal((await request(base, asset)).status, 200);
   const manifest = JSON.parse((await request(base, '/manifest.webmanifest')).body);
   assert.equal(manifest.display, 'standalone'); assert.equal(manifest.scope, '/');
@@ -105,6 +107,8 @@ test('LAN HTTPS requires login for all camera data, preserves CSRF checks, and r
   assert.equal(stateResponse.status, 200);
   assert.ok(!stateResponse.body.includes(localSettings.accessCode));
   const state = JSON.parse(stateResponse.body);
+  assert.deepEqual(JSON.parse((await request(base, '/api/version', { headers })).body), { version: state.version });
+  assert.deepEqual(JSON.parse((await request(base, '/api/state?fields=version', { headers })).body), { version: state.version });
   assert.equal(state.network.remote, true);
   assert.equal(state.network.canManage, false);
   const clip = state.recordings[0];

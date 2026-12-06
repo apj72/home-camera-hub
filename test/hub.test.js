@@ -121,6 +121,28 @@ test('local API protects recordings with sessions, CSRF and Host/Origin checks; 
   assert.equal(app.hub.store.camera('nest-2').name, 'Camera renamed');
 });
 
+test('state fields return only requested public sections and version checks avoid building dashboard state', async t => {
+  const { config, options } = await fixture();
+  const app = await startHub(config, null, { ...options, port: 0, lan: { enabled: false } });
+  t.after(() => app.close());
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  assert.equal((await fetch(`${base}/api/version`)).status, 401);
+  const root = await fetch(base);
+  const headers = { Cookie: root.headers.get('set-cookie').split(';')[0] };
+  const original = app.hub.state.bind(app.hub);
+  app.hub.state = async () => { throw new Error('Version checks must not scan footage or contact cameras'); };
+  const expected = { version: app.hub.info().version };
+  assert.deepEqual(await (await fetch(`${base}/api/version`, { headers })).json(), expected);
+  assert.deepEqual(await (await fetch(`${base}/api/state?fields=version`, { headers })).json(), expected);
+  assert.deepEqual(await (await fetch(`${base}/api/state?fields=version,recorderAttached,version`, { headers })).json(), { ...expected, recorderAttached: false });
+  for (const query of ['fields=', 'fields=secrets', 'fields=__proto__', 'fields=constructor', 'fields=version&fields=cameras', 'fields=version,'])
+    assert.equal((await fetch(`${base}/api/state?${query}`, { headers })).status, 400);
+  app.hub.state = original;
+  const selected = await (await fetch(`${base}/api/state?fields=summary,cameras`, { headers })).json();
+  assert.deepEqual(Object.keys(selected), ['summary', 'cameras']); assert.equal(selected.cameras.length, 7);
+  assert.equal((await fetch(`${base}/api/state?fields=version`, { headers: { ...headers, Origin: 'https://evil.example' } })).status, 403);
+});
+
 test('provider secrets never appear in dashboard state', async () => {
   const { config, options } = await fixture();
   const hub = new HubController(config, null, options);

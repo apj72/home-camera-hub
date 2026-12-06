@@ -172,6 +172,7 @@ export class HubController {
     if (!item) throw Object.assign(new Error('History event is no longer available.'), { status: 404 });
     return item;
   }
+  info() { return { name: 'Home Camera Hub', version: '0.7.1', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime) }; }
   async state() {
     const recordings = (await this.library.scan()).sort((a, b) => b.at.localeCompare(a.at));
     const neighbours = this.runtime ? await this.neighbours.read() : [];
@@ -201,7 +202,7 @@ export class HubController {
     });
     const fs = await statfs(this.config.outputDirectory);
     const today = new Date().toLocaleDateString('en-GB');
-    return { name: 'Home Camera Hub', version: '0.7.0', startedAt: this.startedAt, recorderAttached: Boolean(this.runtime),
+    return { ...this.info(),
       cameras, recordings: recordings.slice(0, 500).map(item => this.library.publicItem(item)), events: this.store.events.slice(0, 100),
       storage: { bytes: recordings.reduce((sum, item) => sum + item.bytes, 0), freeBytes: fs.bavail * fs.bsize, retentionDays: this.config.retentionDays, path: this.config.outputDirectory },
       summary: { cameras: cameras.length, configured: cameras.filter(camera => camera.configured).length,

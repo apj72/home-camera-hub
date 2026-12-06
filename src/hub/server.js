@@ -82,7 +82,17 @@ export async function startHub(config, runtime, { port = 8770, host = '127.0.0.1
         res.setHeader('Set-Cookie', `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${encrypted ? '; Secure' : ''}`);
         json(res, { signedOut: true }); return;
       }
-      if (url.pathname === '/api/state' && req.method === 'GET') { json(res, { ...await hub.state(), network: { ...network.publicStatus(), canManage: local, remote: !local } }); return; }
+      if (url.pathname === '/api/version' && req.method === 'GET') { json(res, { version: hub.info().version }); return; }
+      if (url.pathname === '/api/state' && req.method === 'GET') {
+        const info = hub.info(), allowed = new Set([...Object.keys(info), 'cameras', 'recordings', 'events', 'storage', 'summary', 'nest', 'ringDevices', 'network']);
+        const parameters = url.searchParams.getAll('fields');
+        const fields = parameters.length ? [...new Set(parameters[0].split(',').map(field => field.trim()))] : null;
+        if (parameters.length > 1 || (fields && fields.some(field => !allowed.has(field)))) {
+          json(res, { error: `Use fields with comma-separated names: ${[...allowed].join(', ')}.` }, 400); return;
+        }
+        const value = fields?.every(field => Object.hasOwn(info, field)) ? info : { ...await hub.state(), network: { ...network.publicStatus(), canManage: local, remote: !local } };
+        json(res, fields ? Object.fromEntries(fields.map(field => [field, value[field]])) : value); return;
+      }
       if (url.pathname === '/api/history' && req.method === 'GET') { json(res, await hub.history(Object.fromEntries(url.searchParams))); return; }
       if (url.pathname === '/api/stills/refresh' && req.method === 'POST') { json(res, hub.queueStills(), 202); return; }
       if (/^\/api\/history\/[a-zA-Z0-9-]{1,100}$/.test(url.pathname) && req.method === 'GET') { json(res, await hub.historyItem(url.pathname.split('/').at(-1))); return; }
