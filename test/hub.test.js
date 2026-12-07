@@ -175,7 +175,7 @@ test('manual camera network details are validated, persisted and included in ove
 test('Tapo setup restricts connections to private IPs and encodes credentials in RTSP URLs', () => {
   for (const host of ['8.8.8.8', '127.0.0.1', '169.254.169.254', 'example.com', '10..1.1', '192.168.1.999']) assert.throws(() => validateTapo({ host, username: 'camera', password: 'password' }), /private local IPv4/);
   const credentials = validateTapo({ host: '192.168.1.10', username: 'camera@home', password: 'p:a/ss' });
-  assert.equal(rtspUrl(credentials), 'rtsp://camera%40home:p%3Aa%2Fss@192.168.1.10:554/stream1');
+  assert.equal(rtspUrl(credentials), 'rtsp://camera%40home:p%3Aa%2Fss@192.168.1.10:554/stream1'); // notsecret: dummy test credentials
 });
 
 test('ONVIF event handling ignores inactive notifications and recognizes motion/person', () => {
